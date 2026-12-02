@@ -113,7 +113,7 @@ pnpm build && pnpm build:single
 | --- | --- | --- | --- |
 | 伞布雨声 | Rain Under an Umbrella (2679) | Pierre SIBANARCO | BigSoundBank · CC0 1.0 |
 | 天幕雨声 | Rain on plastic tarpaulin (1292) | Joseph SARDIN | BigSoundBank · CC0 1.0 |
-| 帐篷/叶棚雨声 | Rain and thunder in a tent (0820) | Joseph SARDIN | BigSoundBank · CC0 1.0 |
+| 芭蕉叶棚雨声 | Rain medium on leaves soft splatty (451154) | kyles | Freesound · CC0 1.0 |
 | 玻璃天窗雨声 | Heavy rain on skylight window (718977) | clement.bernardeau | Freesound · CC0 1.0 |
 | 铁皮屋顶雨声 | Rain on Tin Shed Roof (771981) / Tin Roof (521773) | Sassaby / MrFossy | Freesound · CC0 1.0 |
 | 海岸岩石材质 | coast_sand_rocks_02 | Rob Tuytel | Poly Haven · CC0 1.0 |

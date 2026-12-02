@@ -94,8 +94,8 @@ pnpm build && pnpm build:single
 ## Credits (CC0 1.0 Public Domain Assets)
 
 All 3D geometry, GLSL shaders, procedural textures, and core soundscapes are generated at runtime. A small set of CC0 1.0 field textures are inlined offline:
-- **BigSoundBank (CC0 1.0)**: Rain Under an Umbrella (`2679`, Pierre SIBANARCO), Rain on Plastic Tarpaulin (`1292`, Joseph SARDIN), Rain and Thunder in a Tent (`0820`, Joseph SARDIN).
-- **Freesound (CC0 1.0)**: Heavy Rain on Skylight Window (`718977`, clement.bernardeau), Rain on Tin Shed Roof (`771981`, Sassaby), Rain on Tin Roof (`521773`, MrFossy).
+- **BigSoundBank (CC0 1.0)**: Rain Under an Umbrella (`2679`, Pierre SIBANARCO), Rain on Plastic Tarpaulin (`1292`, Joseph SARDIN).
+- **Freesound (CC0 1.0)**: Rain Medium on Leaves Soft Splatty (`451154`, kyles), Heavy Rain on Skylight Window (`718977`, clement.bernardeau), Rain on Tin Shed Roof (`771981`, Sassaby), Rain on Tin Roof (`521773`, MrFossy).
 - **Poly Haven (CC0 1.0)**: Coastal Rock PBR detail maps (`coast_sand_rocks_02`, Rob Tuytel).
 
 ---

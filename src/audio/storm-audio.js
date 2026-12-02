@@ -1711,13 +1711,13 @@ export class StormAudio {
     const leafActivity = this._leafActivity() * (1 - 0.85 * cave);
     const tarpRoof = this._overheadType === 'tarp';
     const leafLoad = (0.35 + 0.65 * rain) * (0.65 + 0.35 * storm) * rainMul;
-    set(n.leafHP.frequency, tarpRoof ? 210 : 145);
-    set(n.leafLP.frequency, tarpRoof ? 2800 : 2100);
-    set(n.leafPeak.gain, tarpRoof ? 3.8 : 4.2);
-    setGain(n.leafRoofBus, 1.55 * leafActivity * surfMul);
-    setGain(n.leafPatterGain, 0.88 * leafLoad);
-    setGain(n.leafBodyGain, 0.42 * leafLoad);
-    setGain(n.leafImpactBus, 1.55 * leafActivity * rainMul * surfMul);
+    set(n.leafHP.frequency, tarpRoof ? 280 : 320);
+    set(n.leafLP.frequency, tarpRoof ? 3800 : 4600);
+    set(n.leafPeak.gain, tarpRoof ? 2.0 : 2.2);
+    setGain(n.leafRoofBus, 0.62 * leafActivity * surfMul);
+    setGain(n.leafPatterGain, 0.68 * leafLoad);
+    setGain(n.leafBodyGain, 0.16 * leafLoad);
+    setGain(n.leafImpactBus, 0.78 * leafActivity * rainMul * surfMul);
     const candleRoom = clamp01(Math.max(s.interior, s.fire * 0.7, cave * 0.85));
     setGain(
       n.candleBus,
@@ -1732,7 +1732,7 @@ export class StormAudio {
     setGain(n.sampleTarpBus, 0.42 * this._tarpOverheadAmount() * cc0Scale);
     setGain(
       n.sampleTentBus,
-      0.34 * (tarpRoof ? 0 : Math.max(this._leafOverheadAmount(), shelterBase * (1 - cave))) * cc0Scale
+      1.08 * (tarpRoof ? 0 : Math.max(this._leafOverheadAmount(), shelterBase * (1 - cave))) * cc0Scale
     );
 
     // --- 2nd-floor Glass skylight pavilion & Corrugated tin roof pavilion ---
@@ -2187,12 +2187,16 @@ export class StormAudio {
   }
 
   /**
-   * "雨打芭蕉" — Rain falling onto broad tropical banana & palm leaves.
+   * "雨打芭蕉" — Rain falling onto broad wet tropical banana & palm leaves.
+   * Pure broadband physics (ZERO pitched sine oscillators — real flat leaves
+   * never ring like hollow bamboo tubes!): each drop combines a crisp short
+   * waxy-leaf water slap (550 Hz–4.5 kHz band-shaped noise burst) with a soft
+   * flexible foliage rustle tail.
    */
   _makeLeafPatterPcm(sr, seconds, seed) {
     const len = Math.max(1, Math.floor(seconds * sr));
     const channels = [new Float32Array(len), new Float32Array(len)];
-    const count = Math.floor(82 * seconds);
+    const count = Math.floor(138 * seconds);
     const slot = len / count;
     const invSr = 1 / sr;
 
@@ -2202,37 +2206,43 @@ export class StormAudio {
 
       for (let n = 0; n < count; n++) {
         const start = Math.min(len - 1, Math.floor((n + rnd()) * slot));
-        const heavy = rnd() < 0.22;
-        const amp = heavy ? 0.55 + rnd() * 0.45 : 0.16 + rnd() * 0.44;
-        const tau = heavy ? 0.014 + rnd() * 0.022 : 0.006 + rnd() * 0.012;
-        const dur = Math.min(len, Math.max(20, Math.floor(tau * 6.0 * sr)));
-        const attackSamples = Math.max(10, Math.floor((heavy ? 0.0024 : 0.0016) * sr));
+        const heavy = rnd() < 0.24;
+        // Power-law droplet size distribution: many light wet taps, fewer fat leaf slaps
+        const amp = heavy
+          ? 0.48 + 0.52 * Math.pow(rnd(), 1.2)
+          : 0.14 + 0.48 * Math.pow(rnd(), 1.5);
+        // Very short, unpitched waxy slap (1.8–5.8 ms) + soft foliage rustle tail (10–28 ms)
+        const slapTau = heavy ? 0.0032 + rnd() * 0.0028 : 0.0016 + rnd() * 0.0022;
+        const rustleTau = heavy ? 0.015 + rnd() * 0.016 : 0.007 + rnd() * 0.010;
+        const dur = Math.min(len, Math.max(24, Math.floor(rustleTau * 5.2 * sr)));
+        const attackSamples = Math.max(5, Math.floor((heavy ? 0.0009 : 0.0005) * sr));
         const attackStep = Math.PI / attackSamples;
-        const f0 = heavy ? 135 + rnd() * 145 : 210 + rnd() * 240;
-        const lpCoef = heavy ? 0.16 : 0.26;
-        const baseStep = TAU * f0 * invSr;
-        const decayStep = Math.exp(-invSr / tau);
-        const pitchStep = Math.exp(-invSr / (tau * 1.1));
-        const harmStep = Math.exp(-invSr / (tau * 0.5));
-        let envExp = 1;
-        let pitchDec = 1;
-        let harmDec = 1;
-        let phase = rnd() * TAU;
-        let lp = 0;
+
+        // Band-shaped noise via difference of two 1-pole lowpass filters (zero resonant pitch!)
+        const hiAlpha = heavy ? 0.34 + rnd() * 0.14 : 0.46 + rnd() * 0.18;
+        const loAlpha = heavy ? 0.055 + rnd() * 0.035 : 0.085 + rnd() * 0.045;
+        const rustleAlpha = 0.20 + rnd() * 0.12;
+        const slapDecay = Math.exp(-invSr / slapTau);
+        const rustleDecay = Math.exp(-invSr / rustleTau);
+        let slapEnv = 1;
+        let rustleEnv = 1;
+        let lpHi = 0;
+        let lpLo = 0;
+        let lpRustle = 0;
 
         for (let k = 0; k < dur; k++) {
           const attack = k < attackSamples ? 0.5 - 0.5 * Math.cos(attackStep * k) : 1;
-          const env = attack * envExp;
-          envExp *= decayStep;
-          phase += baseStep * (1 - 0.22 * (1 - pitchDec));
-          pitchDec *= pitchStep;
           const w = rnd() * 2 - 1;
-          lp += lpCoef * (w - lp);
-          const leafFlex = Math.sin(phase) * 0.72 + Math.sin(phase * 1.62) * 0.28 * harmDec;
-          harmDec *= harmStep;
-          const v = lp * 0.46 + leafFlex * 0.54;
+          lpHi += hiAlpha * (w - lpHi);
+          lpLo += loAlpha * (w - lpLo);
+          lpRustle += rustleAlpha * (w - lpRustle);
+          // Waxy broad-leaf droplet splat + soft foliage rustle (100% atonal)
+          const slap = (lpHi - lpLo) * attack * slapEnv;
+          const rustle = (lpRustle - lpLo * 0.9) * attack * rustleEnv * (heavy ? 0.42 : 0.26);
+          slapEnv *= slapDecay;
+          rustleEnv *= rustleDecay;
           const idx = start + k;
-          data[idx >= len ? idx - len : idx] += v * env * amp;
+          data[idx >= len ? idx - len : idx] += (slap * 0.78 + rustle * 0.48) * amp;
         }
       }
 
@@ -2911,8 +2921,8 @@ export class StormAudio {
     const sampleTarpLP = filter('lowpass', 4600, 0.55);
     sampleTarpHP.connect(sampleTarpLP);
     sampleTarpLP.connect(sampleTarpBus);
-    const sampleTentHP = filter('highpass', 120, 0.6);
-    const sampleTentLP = filter('lowpass', 3800, 0.55);
+    const sampleTentHP = filter('highpass', 220, 0.55);
+    const sampleTentLP = filter('lowpass', 5600, 0.55);
     sampleTentHP.connect(sampleTentLP);
     sampleTentLP.connect(sampleTentBus);
     const sampleGlassHP = filter('highpass', 260, 0.65);
@@ -3079,11 +3089,12 @@ export class StormAudio {
     bridgeBodyGain.connect(bridgeAmbienceBus);
 
     // ------------------------------------- natural refuge: leaf roof & candle
-    // Dedicated "雨打芭蕉" broad-leaf patter buffer through warm organic EQ.
-    const leafHP = filter('highpass', 145, 0.6);
-    const leafPeak = filter('peaking', 290, 1.0);
-    leafPeak.gain.value = 4.2;
-    const leafLP = filter('lowpass', 2100, 0.65);
+    // Dedicated "雨打芭蕉" broad-leaf patter buffer through natural, un-boxy EQ
+    // (cuts hollow low-mid boom, lifts waxy leaf-surface patter 900 Hz–4.6 kHz).
+    const leafHP = filter('highpass', 320, 0.55);
+    const leafPeak = filter('peaking', 1350, 0.65);
+    leafPeak.gain.value = 2.4;
+    const leafLP = filter('lowpass', 4600, 0.55);
     const leafPatterGain = gain(0);
     const leafPatterA = startLoop(b.leafPatter, 1.03, 0.57);
     const leafPatterB = startLoop(b.leafPatter, 0.962, 0.31);
@@ -3094,7 +3105,7 @@ export class StormAudio {
     leafLP.connect(leafPatterGain);
     leafPatterGain.connect(leafRoofBus);
 
-    const leafBodyLP = filter('lowpass', 250, 0.9);
+    const leafBodyLP = filter('lowpass', 210, 0.7);
     const leafBodyGain = gain(0);
     startLoop(b.brown, 0.78, 0.36).connect(leafBodyLP);
     leafBodyLP.connect(leafBodyGain);
@@ -3847,7 +3858,11 @@ export class StormAudio {
     this._onAllEnded(sources, nodes);
   }
 
-  /** Soft leaf/tarp roof hit; tarp is a little brighter and sharper. */
+  /**
+   * Soft broad-leaf / tarp roof droplet slap. Pure broadband filtered noise
+   * (no tonal sine thump, so banana leaves sound like wet waxy foliage splats
+   * rather than hollow bamboo tubes).
+   */
   _leafRoofImpact(heavy = false) {
     const ctx = this._ctx;
     if (!ctx || !this._ready || this._disposed) return;
@@ -3855,46 +3870,52 @@ export class StormAudio {
     if (activity <= 0.05) return;
     const tarp = this._tarpOverheadAmount() > 0;
     const now = ctx.currentTime + rand(0.006, 0.025);
-    const panner = this._panner(rand(-0.4, 0.4));
+    const panner = this._panner(rand(-0.55, 0.55));
     const bus = this._nodes && this._nodes.leafImpactBus;
     if (!panner || !bus) return;
     panner.connect(bus);
-    const send = this._gain(tarp ? 0.14 : 0.1);
+    const send = this._gain(tarp ? 0.12 : 0.08);
     panner.connect(send);
     send.connect(this._nodes.reverbSend);
     const nodes = [panner, send];
     const sources = [];
 
-    const thump = ctx.createOscillator();
-    thump.type = 'sine';
-    const f = tarp ? rand(90, 170) : rand(65, 130);
-    const dur = tarp ? rand(0.045, 0.1) : rand(0.06, 0.14);
-    thump.frequency.setValueAtTime(f, now);
-    thump.frequency.exponentialRampToValueAtTime(f * rand(0.7, 0.85), now + dur);
-    const tg = this._gain(0.0001);
-    tg.gain.setValueAtTime(0.0001, now);
-    tg.gain.linearRampToValueAtTime(rand(0.016, 0.042) * activity, now + 0.004);
-    tg.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-    thump.connect(tg);
-    tg.connect(panner);
-    thump.start(now);
-    thump.stop(now + dur + 0.03);
-    nodes.push(thump, tg);
-    sources.push(thump);
+    // Short waxy leaf-surface droplet slap (unpitched broadband transient)
+    const slap = ctx.createBufferSource();
+    slap.buffer = this._buffers.white;
+    slap.playbackRate.value = rand(0.85, 1.25);
+    const slapBP = this._filter(
+      'bandpass',
+      tarp ? rand(1200, 2600) : (heavy ? rand(850, 1700) : rand(1250, 2600)),
+      tarp ? 1.1 : 0.75
+    );
+    const sg = this._gain(0.0001);
+    const sDur = heavy ? rand(0.012, 0.024) : rand(0.006, 0.014);
+    sg.gain.setValueAtTime(0.0001, now);
+    sg.gain.linearRampToValueAtTime((heavy ? rand(0.024, 0.044) : rand(0.014, 0.03)) * activity, now + 0.0015);
+    sg.gain.exponentialRampToValueAtTime(0.0001, now + sDur);
+    slap.connect(slapBP);
+    slapBP.connect(sg);
+    sg.connect(panner);
+    slap.start(now, rand(0, 6));
+    slap.stop(now + sDur + 0.015);
+    nodes.push(slap, slapBP, sg);
+    sources.push(slap);
 
+    // Soft hanging-leaf wet rustle tail
     const rustle = ctx.createBufferSource();
-    rustle.buffer = tarp ? this._buffers.white : this._buffers.rainPatter;
-    rustle.playbackRate.value = tarp ? rand(1.1, 1.8) : rand(0.75, 1.15);
-    const bp = this._filter('bandpass', tarp ? rand(900, 2400) : rand(350, 1300), tarp ? 1.4 : 0.9);
+    rustle.buffer = tarp ? this._buffers.white : this._buffers.pink;
+    rustle.playbackRate.value = tarp ? rand(1.05, 1.5) : rand(0.85, 1.2);
+    const bp = this._filter('bandpass', tarp ? rand(950, 2200) : rand(650, 1850), 0.7);
     const rg = this._gain(0.0001);
-    const rDur = tarp ? rand(0.025, 0.06) : rand(0.04, 0.09);
+    const rDur = heavy ? rand(0.038, 0.075) : rand(0.022, 0.048);
     rg.gain.setValueAtTime(0.0001, now);
-    rg.gain.linearRampToValueAtTime(rand(0.016, 0.044) * activity, now + 0.003);
+    rg.gain.linearRampToValueAtTime((heavy ? rand(0.018, 0.036) : rand(0.011, 0.024)) * activity, now + 0.004);
     rg.gain.exponentialRampToValueAtTime(0.0001, now + rDur);
     rustle.connect(bp);
     bp.connect(rg);
     rg.connect(panner);
-    rustle.start(now, rand(0, 8));
+    rustle.start(now, rand(0, 6));
     rustle.stop(now + rDur + 0.02);
     nodes.push(rustle, bp, rg);
     sources.push(rustle);
