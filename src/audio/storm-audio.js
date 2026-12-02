@@ -1349,12 +1349,15 @@ export class StormAudio {
       this._personalAmount()
     );
 
-    // Droplet ticks riding on the rain. Kept sparse and low: dense high plinks
-    // read as bird chirps rather than rain, and rising-pitch water bubbles are
-    // suppressed under overhead canopies (leaf/glass/tin/umbrella) so they
-    // never add artificial "gurgling" over the canopy timbre.
-    if (s.rain > 0.04 && overheadCover < 0.2 && rnd() < 0.035 + 0.1 * s.rain) {
-      this._drip(0.4 + rnd() * 0.55);
+    // Droplet ticks riding on the rain. Kept sparse and delicate: rising-pitch
+    // water bubbles are suppressed under overhead canopies, and inside a sea
+    // cave drips stay sparse and soft so they never echo like pipe gurgling.
+    const dripChance =
+      this._caveAmount > 0.3
+        ? 0.015 + 0.025 * s.rain
+        : 0.025 + 0.065 * s.rain;
+    if (s.rain > 0.04 && overheadCover < 0.2 && rnd() < dripChance) {
+      this._drip(0.32 + rnd() * 0.42);
     }
     // Extra close ticks on the cabin roof while indoors.
     if (
@@ -1599,6 +1602,8 @@ export class StormAudio {
     const tinAmt = this._tinOverheadAmount();
     const canopyRoofMute = clamp01(Math.max(leafActivity, glassAmt, tinAmt));
     const anyCanopy = clamp01(Math.max(canopyRoofMute, bigCanopy, personal));
+    const bridgeAmt = clamp01(this._bridgeAmbience);
+    const bridgeFlowDuck = clamp01(Math.max(personal, bridgeAmt));
 
     // --- cabin / canopy / cave boundaries ----------------------------------
     // An open window lets some of the outside low-pass open up again; big and
@@ -1608,7 +1613,7 @@ export class StormAudio {
     const windowLift = this._windowOpen ? 1 : 0;
     const exposedInside = clamp01(inside * (1 - 0.62 * windowLift));
     const insideCut = openCutoff * Math.pow(0.055, exposedInside);
-    const caveCut = openCutoff * Math.pow(0.028, cave);
+    const caveCut = openCutoff * Math.pow(0.095, cave);
     const bigCut = openCutoff * Math.pow(0.24, bigCanopy);
     const personalCut = openCutoff * Math.pow(0.26, personal);
     const overheadCut = openCutoff * Math.pow(0.20, overheadAmount);
@@ -1619,23 +1624,24 @@ export class StormAudio {
     setGain(
       n.outsideBus,
       (1 - 0.24 * exposedInside) *
-        (1 - 0.28 * cave) *
+        (1 - 0.20 * cave) *
         (1 - 0.18 * bigCanopy) *
-        (1 - 0.22 * personal) *
+        (1 - 0.28 * personal) *
         (1 - 0.26 * overheadAmount)
     );
 
     // --- reverb wet balance --------------------------------------------------
     setGain(
       n.reverbReturn,
-      (0.14 + 0.48 * s.reverb + 0.08 * storm + 0.34 * cave) * revMul
+      (0.14 + 0.48 * s.reverb + 0.08 * storm + 0.30 * cave) * revMul
     );
 
     // --- rain: silky far curtain / dense mid / water-surface shimmer / deck ---
     // Layered psychoacoustic rainbed designed for deep sleep:
     //  - rainHiss: velvety upper air (smoothly rolled off above ~7.2 kHz)
     //  - rainMid: warm stereo body filling the room without nasal peaks
-    //  - rainWash: soft sub-mid fullness (kept warm, not muddy stream-like)
+    //  - rainWash: soft sub-mid fullness (kept warm, ducked on bridge/umbrella so
+    //    it never reads as a loud rushing stream beneath the rope bridge)
     //  - rainPatter: wet wood/stone near-field droplets with smooth attacks
     //  - rainWater: subtle ocean-surface rain shimmer (Minnaert micro-bubbles)
     //  - rainFloorBus: uninterrupted linear continuity floor
@@ -1643,11 +1649,18 @@ export class StormAudio {
     const rainBase = rain * rainMul;
     setGain(n.rainHissGain, 0.24 * rainBase * rainStorm);
     setGain(n.rainMidGain, 0.25 * rainBase * rainStorm);
-    setGain(n.rainWashGain, 0.30 * rainBase * (0.45 + 0.58 * storm));
+    setGain(
+      n.rainWashGain,
+      0.30 * rainBase * (0.45 + 0.58 * storm) * (1 - 0.62 * bridgeFlowDuck)
+    );
     setGain(n.rainPatterGain, 0.46 * rainBase * (0.65 + 0.52 * storm));
     setGain(
       n.rainWaterGain,
-      0.34 * rainBase * (0.55 + 0.45 * sea) * (1 - 0.65 * exposedInside) * (1 - 0.85 * anyCanopy)
+      0.34 *
+        rainBase *
+        (0.55 + 0.45 * sea) *
+        (1 - 0.65 * exposedInside) *
+        (1 - 0.88 * Math.max(anyCanopy, bridgeAmt))
     );
     setGain(n.rainFloorBus, 0.065 * rainBase * (0.72 + 0.28 * storm));
 
@@ -1659,9 +1672,25 @@ export class StormAudio {
     setGain(n.windWhistleGain, 0.032 * windBase * whistleGate * whistleGate);
 
     // --- sea: deep oceanic swell / velvety foam -----------------------------
+    // High on the rope bridge or inside the cliff cave, soften roaring surf &
+    // foam so ocean waves feel naturally distant rather than like rushing water.
     const seaBase = sea * seaWindMul;
-    setGain(n.seaGain, 0.78 * seaBase * (0.5 + 0.55 * storm));
-    setGain(n.seaFoamGain, 0.075 * seaBase * (0.35 + 0.65 * storm));
+    setGain(
+      n.seaGain,
+      0.78 *
+        seaBase *
+        (0.5 + 0.55 * storm) *
+        (1 - 0.50 * bridgeFlowDuck) *
+        (1 - 0.38 * cave)
+    );
+    setGain(
+      n.seaFoamGain,
+      0.075 *
+        seaBase *
+        (0.35 + 0.65 * storm) *
+        (1 - 0.75 * bridgeFlowDuck) *
+        (1 - 0.50 * cave)
+    );
 
     // --- rain drumming on the wooden cabin roof (rich, warm, womb-like indoors) ---
     // Silenced when standing under non-cabin roofs (banana-leaf refuge, glass
@@ -1693,11 +1722,13 @@ export class StormAudio {
     );
 
     // --- personal handheld umbrella ----------------------------------------
+    // Crisp close raindrop taps + real CC0 umbrella recording lead overhead;
+    // broadband noise layers kept very low so they never sound like rushing water.
     const personalLoad = (0.35 + 0.65 * rain) * (0.65 + 0.35 * storm) * rainMul;
-    setGain(n.personalCanopyBus, personal * 1.25 * surfMul);
-    setGain(n.personalPatterGain, 0.60 * personalLoad);
-    setGain(n.personalFineGain, 0.20 * personalLoad);
-    setGain(n.personalBodyGain, 0.34 * personalLoad);
+    setGain(n.personalCanopyBus, personal * 1.15 * surfMul);
+    setGain(n.personalPatterGain, 0.70 * personalLoad);
+    setGain(n.personalFineGain, 0.045 * personalLoad);
+    setGain(n.personalBodyGain, 0.085 * personalLoad);
     setGain(n.personalImpactBus, personal * 1.45 * rainMul * surfMul);
 
     // --- window: closed glass/room detail vs. open outdoor rain ------------
@@ -1749,7 +1780,7 @@ export class StormAudio {
     // CC0 real canopy recordings: elevated into a rich, natural acoustic bed
     // beneath the procedural impacts, filtered smoothly for sleep comfort.
     const cc0Scale = (0.42 + 0.58 * rain) * rainMul * surfMul;
-    setGain(n.sampleUmbrellaBus, 0.46 * Math.max(bigCanopy, personal * 0.92) * cc0Scale);
+    setGain(n.sampleUmbrellaBus, Math.max(0.46 * bigCanopy, 0.78 * personal) * cc0Scale);
     setGain(n.sampleTarpBus, 0.42 * this._tarpOverheadAmount() * cc0Scale);
     setGain(
       n.sampleTentBus,
@@ -2907,14 +2938,14 @@ export class StormAudio {
     personalPatterGain.connect(personalCanopyBus);
 
     const personalFineHP = filter('highpass', 2400, 0.6);
-    const personalFineLP = filter('lowpass', 13000, 0.5);
+    const personalFineLP = filter('lowpass', 6800, 0.55);
     const personalFineGain = gain(0);
     startLoop(b.white, 1.16, 0.47).connect(personalFineHP);
     personalFineHP.connect(personalFineLP);
     personalFineLP.connect(personalFineGain);
     personalFineGain.connect(personalCanopyBus);
 
-    const personalBodyLP = filter('lowpass', 850, 0.8);
+    const personalBodyLP = filter('lowpass', 420, 0.7);
     const personalBodyGain = gain(0);
     startLoop(b.pink, 0.92, 0.58).connect(personalBodyLP);
     personalBodyLP.connect(personalBodyGain);
@@ -3097,19 +3128,19 @@ export class StormAudio {
     // The bus gain is the only thing setBridgeAmbience() moves, so these loops
     // stay sample-replaceable and independent of scene weather levels.
     const bridgeRopeBP = filter('bandpass', 210, 4.2);
-    const bridgeRopeGain = gain(0.55);
+    const bridgeRopeGain = gain(0.32);
     startLoop(b.pink, 0.93, 0.57).connect(bridgeRopeBP);
     bridgeRopeBP.connect(bridgeRopeGain);
     bridgeRopeGain.connect(bridgeAmbienceBus);
 
     const bridgeWhistleBP = filter('bandpass', 1250, 9);
-    const bridgeWhistleGain = gain(0.1);
+    const bridgeWhistleGain = gain(0.03);
     startLoop(b.white, 0.87, 0.29).connect(bridgeWhistleBP);
     bridgeWhistleBP.connect(bridgeWhistleGain);
     bridgeWhistleGain.connect(bridgeAmbienceBus);
 
-    const bridgeBodyLP = filter('lowpass', 260, 0.8);
-    const bridgeBodyGain = gain(0.3);
+    const bridgeBodyLP = filter('lowpass', 240, 0.75);
+    const bridgeBodyGain = gain(0.12);
     startLoop(b.brown, 0.84, 0.68).connect(bridgeBodyLP);
     bridgeBodyLP.connect(bridgeBodyGain);
     bridgeBodyGain.connect(bridgeAmbienceBus);
@@ -3550,39 +3581,40 @@ export class StormAudio {
 
     const nodes = [panner, send];
 
-    // Real Minnaert bubble physics: a droplet hitting water creates a tiny
-    // contracting air bubble whose pitch glides softly UPWARD, not downward.
+    // Delicate, brief water-droplet contact splash + ultra-soft short bubble
+    // (short decay & subtle level so stone-cave drips sound natural, never like
+    // loud hollow pipe gurgling).
     const o = ctx.createOscillator();
     o.type = 'sine';
-    const f = rand(680, 1280);
-    const dur = rand(0.032, 0.068);
+    const f = rand(920, 1650);
+    const dur = rand(0.014, 0.026);
     o.frequency.setValueAtTime(f, now);
-    o.frequency.exponentialRampToValueAtTime(f * rand(1.36, 1.58), now + dur * 0.82);
+    o.frequency.exponentialRampToValueAtTime(f * rand(1.14, 1.24), now + dur * 0.75);
     const g = this._gain(0.0001);
-    const peak = rand(0.009, 0.022) * lv;
+    const peak = rand(0.0028, 0.0065) * lv;
     g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(peak, now + 0.003);
+    g.gain.linearRampToValueAtTime(peak, now + 0.0018);
     g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
     o.connect(g);
     g.connect(panner);
     o.start(now);
-    o.stop(now + dur + 0.04);
+    o.stop(now + dur + 0.02);
     nodes.push(o, g);
 
     // Tiny soft splash contact transient.
     const n = ctx.createBufferSource();
     n.buffer = this._buffers.pink;
-    n.playbackRate.value = rand(1.2, 1.9);
-    const hp = this._filter('bandpass', rand(2000, 3600), 1.2);
+    n.playbackRate.value = rand(1.3, 2.0);
+    const hp = this._filter('bandpass', rand(1900, 3400), 1.1);
     const ng = this._gain(0.0001);
     ng.gain.setValueAtTime(0.0001, now);
-    ng.gain.linearRampToValueAtTime(peak * 0.45, now + 0.002);
-    ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.018);
+    ng.gain.linearRampToValueAtTime(peak * 1.15, now + 0.0015);
+    ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.014);
     n.connect(hp);
     hp.connect(ng);
     ng.connect(panner);
     n.start(now, rand(0, 5));
-    n.stop(now + 0.05);
+    n.stop(now + 0.04);
     nodes.push(n, hp, ng);
 
     this._onAllEnded([o, n], nodes);
