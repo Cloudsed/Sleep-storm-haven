@@ -1341,14 +1341,29 @@ export class StormAudio {
     const s = this._scene;
     const rnd = Math.random;
     const insideNow = this._effectiveInside();
+    const overheadCover = Math.max(
+      this._leafActivity(),
+      this._glassOverheadAmount(),
+      this._tinOverheadAmount(),
+      this._bigCanopyAmount(),
+      this._personalAmount()
+    );
 
     // Droplet ticks riding on the rain. Kept sparse and low: dense high plinks
-    // read as bird chirps rather than rain.
-    if (s.rain > 0.04 && rnd() < 0.035 + 0.1 * s.rain) {
+    // read as bird chirps rather than rain, and rising-pitch water bubbles are
+    // suppressed under overhead canopies (leaf/glass/tin/umbrella) so they
+    // never add artificial "gurgling" over the canopy timbre.
+    if (s.rain > 0.04 && overheadCover < 0.2 && rnd() < 0.035 + 0.1 * s.rain) {
       this._drip(0.4 + rnd() * 0.55);
     }
-    // Extra close ticks on the roof while indoors.
-    if (insideNow > 0.35 && s.roof > 0.1 && s.rain > 0.1 && rnd() < 0.015 + 0.04 * s.roof) {
+    // Extra close ticks on the cabin roof while indoors.
+    if (
+      insideNow > 0.35 &&
+      overheadCover < 0.2 &&
+      s.roof > 0.1 &&
+      s.rain > 0.1 &&
+      rnd() < 0.015 + 0.04 * s.roof
+    ) {
       this._drip(0.3 + rnd() * 0.3);
     }
 
@@ -1362,7 +1377,7 @@ export class StormAudio {
     }
 
     // Interior glass: fine pane beads. The open sash keeps only stray ones.
-    if (insideNow > 0.25 && s.rain > 0.12) {
+    if (insideNow > 0.25 && overheadCover < 0.2 && s.rain > 0.12) {
       if (!this._windowOpen) {
         if (rnd() < 0.1 + 0.32 * s.rain) this._glassBead(false);
         if (rnd() < 0.01 + 0.04 * s.rain) this._glassBead(true);
@@ -1372,10 +1387,10 @@ export class StormAudio {
       if (rnd() < 0.005 + 0.012 * s.wind) this._windowFrameCreak();
     }
 
-    // Tin/wood roof detail and the leak bucket by the stove.
-    if (insideNow > 0.2 && s.roof > 0.1 && s.rain > 0.1) {
-      if (rnd() < 0.015 + 0.04 * s.roof * s.rain) this._roofMetalTick();
-      if (rnd() < 0.015 + 0.04 * s.roof) this._bucketDrip();
+    // Tin/wood cabin roof detail (subtle soft rain ticks only — no random
+    // rising-sine leak bucket pings that read as artificial gurgling).
+    if (insideNow > 0.2 && overheadCover < 0.2 && s.roof > 0.1 && s.rain > 0.1) {
+      if (rnd() < 0.01 + 0.025 * s.roof * s.rain) this._roofMetalTick();
     }
 
     // Big porch umbrella: damped modal drops and occasional rim drips. Uses
@@ -1427,16 +1442,11 @@ export class StormAudio {
     if (s.mast > 0.06 && rnd() < 0.01 + 0.05 * s.mast) this._creak(0.7 + rnd() * 0.5, false);
     if (s.interior > 0.15 && rnd() < 0.008 + 0.02 * s.interior) this._creak(0.35 + rnd() * 0.3, true);
 
-    // Natural refuge details: sparse, low, never foreground. The leaf/tarp
-    // roof and candle wick are continuous beds; these are the accents.
+    // Natural refuge details: pure unpitched rain-on-banana-leaf impacts only.
+    // Random _bambooCreak() (hollow 180-360 Hz triangle knock) and _potDrip()
+    // (420-740 Hz rising-sine clay-pot bubble) are intentionally omitted so the
+    // banana-leaf shelter stays 100% lush, smooth and free of gurgling/knocking.
     const shelter = Math.max(this._leafActivity(), this._shelterAmount());
-    if (shelter > 0.08) {
-      if (rnd() < 0.008 + 0.025 * shelter) this._bambooCreak(0.35 + rnd() * 0.45);
-      // No random shell chime here: its inharmonic high partials read as a
-      // bird chirp in a sleep mix. The chime still rings when the player
-      // deliberately interacts with it.
-      if (rnd() < 0.008 + 0.02 * shelter) this._potDrip();
-    }
     if (shelter > 0.1 && s.rain > 0.1) {
       const leafLoad = (0.35 + 0.65 * s.rain) * (0.65 + 0.35 * s.storm);
       if (rnd() < 0.04 + 0.24 * shelter * leafLoad) {
@@ -1583,6 +1593,12 @@ export class StormAudio {
     const personal = this._personalAmount();
     const overheadAmount =
       this._overheadType === 'none' ? 0 : clamp01(this._overheadAmount);
+    const shelterBase = this._shelterAmount();
+    const leafActivity = this._leafActivity() * (1 - 0.85 * cave);
+    const glassAmt = this._glassOverheadAmount();
+    const tinAmt = this._tinOverheadAmount();
+    const canopyRoofMute = clamp01(Math.max(leafActivity, glassAmt, tinAmt));
+    const anyCanopy = clamp01(Math.max(canopyRoofMute, bigCanopy, personal));
 
     // --- cabin / canopy / cave boundaries ----------------------------------
     // An open window lets some of the outside low-pass open up again; big and
@@ -1629,7 +1645,10 @@ export class StormAudio {
     setGain(n.rainMidGain, 0.25 * rainBase * rainStorm);
     setGain(n.rainWashGain, 0.30 * rainBase * (0.45 + 0.58 * storm));
     setGain(n.rainPatterGain, 0.46 * rainBase * (0.65 + 0.52 * storm));
-    setGain(n.rainWaterGain, 0.34 * rainBase * (0.55 + 0.45 * sea) * (1 - 0.65 * exposedInside));
+    setGain(
+      n.rainWaterGain,
+      0.34 * rainBase * (0.55 + 0.45 * sea) * (1 - 0.65 * exposedInside) * (1 - 0.85 * anyCanopy)
+    );
     setGain(n.rainFloorBus, 0.065 * rainBase * (0.72 + 0.28 * storm));
 
     // --- wind: warm coastal body / soft breath / gentle high air ------------
@@ -1644,17 +1663,21 @@ export class StormAudio {
     setGain(n.seaGain, 0.78 * seaBase * (0.5 + 0.55 * storm));
     setGain(n.seaFoamGain, 0.075 * seaBase * (0.35 + 0.65 * storm));
 
-    // --- rain drumming on the wooden roof (rich, warm, womb-like indoors) ---
+    // --- rain drumming on the wooden cabin roof (rich, warm, womb-like indoors) ---
+    // Silenced when standing under non-cabin roofs (banana-leaf refuge, glass
+    // skylight, corrugated tin) so hollow wooden 95–340 Hz roof drumming never
+    // bleeds underneath those materials.
     const roofAmt =
       s.roof *
       (0.38 + 0.62 * rain) *
       (0.28 + 0.72 * inside) *
-      (1 - 0.75 * cave) *
+      (1 - cave) *
+      (1 - canopyRoofMute) *
       (0.72 + 0.28 * storm) *
       rainMul *
       surfMul;
-    setGain(n.roofGain, 0.98 * roofAmt);
-    setGain(n.roofTinGain, 0.13 * roofAmt);
+    setGain(n.roofGain, 0.88 * roofAmt);
+    setGain(n.roofTinGain, 0.12 * roofAmt);
 
     // --- taut umbrella fabric: woven patter, body mass, modal impact bus ---
     const umbRain = (0.35 + 0.65 * rain) * rainMul;
@@ -1678,7 +1701,7 @@ export class StormAudio {
     setGain(n.personalImpactBus, personal * 1.45 * rainMul * surfMul);
 
     // --- window: closed glass/room detail vs. open outdoor rain ------------
-    const insidePresence = Math.pow(clamp01(inside * (1 - cave)), 1.35);
+    const insidePresence = Math.pow(clamp01(inside * (1 - cave) * (1 - canopyRoofMute)), 1.35);
     const engagedPresence = this._windowEngaged ? (this._windowOpen ? 0.9 : 0.55) : 0;
     const winPresence = clamp01(Math.max(insidePresence, engagedPresence));
     const winOpenState = this._windowOpen ? 1 : 0;
@@ -1707,16 +1730,14 @@ export class StormAudio {
     setGain(n.mastBus, s.mast * (0.5 + 0.5 * wind) * seaWindMul);
 
     // --- natural refuge: banana/palm leaf roof, candle, bamboo/clay detail -
-    const shelterBase = this._shelterAmount();
-    const leafActivity = this._leafActivity() * (1 - 0.85 * cave);
     const tarpRoof = this._overheadType === 'tarp';
     const leafLoad = (0.35 + 0.65 * rain) * (0.65 + 0.35 * storm) * rainMul;
-    set(n.leafHP.frequency, tarpRoof ? 280 : 320);
-    set(n.leafLP.frequency, tarpRoof ? 3800 : 4600);
+    set(n.leafHP.frequency, tarpRoof ? 280 : 340);
+    set(n.leafLP.frequency, tarpRoof ? 3800 : 4800);
     set(n.leafPeak.gain, tarpRoof ? 2.0 : 2.2);
-    setGain(n.leafRoofBus, 0.62 * leafActivity * surfMul);
-    setGain(n.leafPatterGain, 0.68 * leafLoad);
-    setGain(n.leafBodyGain, 0.16 * leafLoad);
+    setGain(n.leafRoofBus, 0.64 * leafActivity * surfMul);
+    setGain(n.leafPatterGain, 0.70 * leafLoad);
+    setGain(n.leafBodyGain, 0.06 * leafLoad);
     setGain(n.leafImpactBus, 0.78 * leafActivity * rainMul * surfMul);
     const candleRoom = clamp01(Math.max(s.interior, s.fire * 0.7, cave * 0.85));
     setGain(
@@ -1732,7 +1753,7 @@ export class StormAudio {
     setGain(n.sampleTarpBus, 0.42 * this._tarpOverheadAmount() * cc0Scale);
     setGain(
       n.sampleTentBus,
-      1.08 * (tarpRoof ? 0 : Math.max(this._leafOverheadAmount(), shelterBase * (1 - cave))) * cc0Scale
+      1.20 * (tarpRoof ? 0 : Math.max(this._leafOverheadAmount(), shelterBase * (1 - cave))) * cc0Scale
     );
 
     // --- 2nd-floor Glass skylight pavilion & Corrugated tin roof pavilion ---
@@ -1740,8 +1761,6 @@ export class StormAudio {
     // physical timbre (rigid crystalline glass vs. bright corrugated sheet
     // metal), supported by matched high-frequency procedural droplet detail
     // (zero hollow wood/bamboo knocks, zero canvas/tarp low-mid thumps).
-    const glassAmt = this._glassOverheadAmount();
-    const tinAmt = this._tinOverheadAmount();
     const pavLoad = (0.36 + 0.64 * rain) * (0.64 + 0.36 * storm) * rainMul;
     setGain(n.glassRoofBus, 0.38 * glassAmt * surfMul);
     setGain(n.glassPatterGain, 0.48 * pavLoad);
@@ -1875,13 +1894,15 @@ export class StormAudio {
     await tick();
     if (this._disposed) return null;
 
+    // Pure broadband droplet patter (toneChance: 0 so there are zero synthetic
+    // sine-wave pings in any scene).
     p.rainPatter = this._makePatterPcm(sr, 12, 0x9e3779b1, {
-      density: 210,
+      density: 220,
       tauMin: 0.0018,
-      tauMax: 0.0075,
+      tauMax: 0.0072,
       ampMin: 0.16,
       ampMax: 1,
-      toneChance: 0.18,
+      toneChance: 0.0,
       tickChance: 0.24,
       freqMin: 520,
       freqMax: 1950,
@@ -1895,19 +1916,22 @@ export class StormAudio {
     await tick();
     if (this._disposed) return null;
 
+    // Warm muffled wooden cabin roof patter: 100% broadband damped wood-shingle
+    // impacts (ZERO 95–340 Hz pitch-dropping sine oscillators, which previously
+    // caused hollow "gurgling / bamboo-knocking" artifacts in P2 cabin & P7).
     p.roofPatter = this._makePatterPcm(sr, 12, 0xc0a1b2c3, {
-      density: 68,
-      tauMin: 0.009,
-      tauMax: 0.028,
-      ampMin: 0.24,
+      density: 145,
+      tauMin: 0.0028,
+      tauMax: 0.0085,
+      ampMin: 0.18,
       ampMax: 1,
-      toneChance: 0.78,
-      tickChance: 0.14,
-      freqMin: 95,
-      freqMax: 340,
-      attackMs: 1.6,
-      lpAlpha: 0.22,
-      pitchDrop: 0.14,
+      toneChance: 0.0,
+      tickChance: 0.22,
+      freqMin: 140,
+      freqMax: 420,
+      attackMs: 1.5,
+      lpAlpha: 0.16,
+      pitchDrop: 0.0,
     });
     await tick();
     if (this._disposed) return null;
@@ -2149,9 +2173,9 @@ export class StormAudio {
         const dur = Math.min(len, Math.max(16, Math.floor(tau * 5.8 * sr)));
         const f0 = 950 + Math.pow(rnd(), 1.35) * 2300;
         const rise = 0.14 + rnd() * 0.24;
-        const bubbleMix = 0.28 + rnd() * 0.34;
+        const bubbleMix = 0.05 + rnd() * 0.08;
         const splashW = 1 - bubbleMix;
-        const bubbleW = bubbleMix * 0.7;
+        const bubbleW = bubbleMix * 0.55;
         const baseStep = TAU * f0 * invSr;
         const decayStep = Math.exp(-invSr / tau);
         const riseStep = Math.exp(-invSr / (tau * 0.9));
@@ -2795,11 +2819,11 @@ export class StormAudio {
     seaFoamGain.connect(seaBus);
 
     // ------------------------------------------------------ roof: wood patter
-    const roofPeak = filter('peaking', 430, 1.2);
-    roofPeak.gain.value = 3.5;
-    const roofLP = filter('lowpass', 3000, 0.6);
+    // Smooth, warm muffled timber-roof EQ (no resonant 430 Hz boxy hump).
+    const roofPeak = filter('highpass', 150, 0.55);
+    const roofLP = filter('lowpass', 1350, 0.55);
     const roofGain = gain(0);
-    // Three decorrelated roof phrases over the same 20 s bed: rates/offsets
+    // Three decorrelated roof phrases over the same 12 s bed: rates/offsets
     // are deliberately non-harmonic so the combined patter has no short loop.
     const roofPatterA = startLoop(b.roofPatter, 0.985, 0.19);
     const roofPatterB = startLoop(b.roofPatter, 1.012, 0.63);
@@ -2921,9 +2945,11 @@ export class StormAudio {
     const sampleTarpLP = filter('lowpass', 4600, 0.55);
     sampleTarpHP.connect(sampleTarpLP);
     sampleTarpLP.connect(sampleTarpBus);
-    const sampleTentHP = filter('highpass', 220, 0.55);
-    const sampleTentLP = filter('lowpass', 5600, 0.55);
-    sampleTentHP.connect(sampleTentLP);
+    const sampleTentHP = filter('highpass', 300, 0.707);
+    const sampleTentHP2 = filter('highpass', 240, 0.707);
+    const sampleTentLP = filter('lowpass', 5800, 0.55);
+    sampleTentHP.connect(sampleTentHP2);
+    sampleTentHP2.connect(sampleTentLP);
     sampleTentLP.connect(sampleTentBus);
     const sampleGlassHP = filter('highpass', 260, 0.65);
     const sampleGlassLP = filter('lowpass', 11500, 0.55);
