@@ -1,0 +1,6348 @@
+// ---------------------------------------------------------------------------
+// Natural boulder refuge
+// ---------------------------------------------------------------------------
+// A second, older camp on the seaward flank of the great storm boulder east of
+// the cabin. Everything here was gathered over years rather than built: drift
+// wood, split bamboo, banana-leaf thatch, woven palm, hides, clay and rope.
+// There is no metal, no glass, no milled timber.
+//
+// The whole module is authored directly in WORLD coordinates. The walkable
+// ledge is the main deck plane, DECK.topY + CABIN_LIFT (7.75 m above the sea),
+// so the returned group must be added to the scene without any offset.
+//
+// The bridge (bridge.js) lands on the western lip of the ledge at
+// x = 15.2, z = 3.0. The rectangle x 15.0..15.8, z 2.2..3.8 is kept clear.
+//
+// All textures are painted here into 2D canvases at boot; no external assets.
+
+import * as THREE from 'three';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { DECK, CABIN_LIFT } from './layout.js';
+import { mulberry32, randRange, clamp, lerp, TAU, fbm2 } from '../util/math.js';
+import { box, cylinder, attachColor } from './materials.js';
+import { tiled } from '../util/textures.js';
+
+// ---------------------------------------------------------------------------
+// Layout (world coordinates)
+// ---------------------------------------------------------------------------
+
+const LEDGE_Y = DECK.topY + CABIN_LIFT; // 7.75
+
+const LEDGE = { cx: 18.3, cz: 3.3, rx: 3.4, rz: 3.0 };
+const BOULDER = { x: 20.6, z: 3.2, topY: 18.2 };
+
+// Three accessible levels plus the cave. Ground heights are exact walking
+// surfaces (world Y); ramps interpolate between them.
+const FLOOR_Y = DECK.topY + CABIN_LIFT + 0.075; // 7.825 bamboo shelter floor
+const MID_Y = LEDGE_Y + 1.6; // 9.35 mid sitting nook / cave floor
+const LANDING_MID_Y = LEDGE_Y + 2.7; // 10.45 stair landing between mid and top
+const TOP_Y = LEDGE_Y + 3.55; // 11.3 exposed top terrace
+const CAVE = {
+  minX: 20.55,
+  maxX: 22.95,
+  minZ: 2.7,
+  maxZ: 5.9,
+  floorY: MID_Y,
+  ceilingY: MID_Y + 2.2,
+  mouthMinX: 21.0,
+  mouthMaxX: 22.65,
+};
+const SOUTH_SHELF = { cx: 19.15, cz: 7.35, rx: 3.85, rz: 2.15 };
+
+const EAVE_X = 16.18;
+const EAVE_Y = LEDGE_Y + 2.52; // 10.27 鈥?clears a standing eye line from the bridge
+const RIDGE_X = 20.12;
+const RIDGE_Y = LEDGE_Y + 3.4; // 11.15
+const ROOF_SLOPE = (RIDGE_Y - EAVE_Y) / (RIDGE_X - EAVE_X);
+const SHELTER = {
+  minZ: 0.16,
+  maxZ: 5.85,
+  floorY: LEDGE_Y + 0.075,
+  westPosts: [
+    [16.36, 0.56],
+    [16.36, 4.92],
+  ],
+  midPosts: [
+    [18.44, 0.34],
+    [18.44, 5.18],
+  ],
+  eastPost: [19.96, 0.3],
+};
+
+const den = (x) => EAVE_Y + (x - EAVE_X) * ROOF_SLOPE;
+
+// ---------------------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------------------
+
+const UP = new THREE.Vector3(0, 1, 0);
+const _va = new THREE.Vector3();
+const _vb = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+const _e = new THREE.Euler();
+const _c = new THREE.Color();
+const _m = new THREE.Matrix4();
+
+function rngFor(seed) {
+  return mulberry32(seed >>> 0);
+}
+
+/** Deterministic hash in [0,1). */
+function hash(n) {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+  return x - Math.floor(x);
+}
+
+/** 2D value noise on world XZ, used for rock surfaces. */
+function rockNoise(x, z, scale = 1) {
+  return fbm2(x * scale + 13.7, z * scale - 4.1, 3);
+}
+
+/** A cylinder between two world points, ready for a merged batch. */
+function strut(a, b, radius, color = '#ffffff', segments = 6, variation = 0.04, radiusB = null) {
+  _va.subVectors(b, a);
+  const len = _va.length();
+  if (len < 1e-4) return null;
+  const g = new THREE.CylinderGeometry(radiusB == null ? radius : radiusB, radius, len, segments, 1, false);
+  attachColor(g, color, variation);
+  _q.setFromUnitVectors(UP, _va.normalize());
+  g.applyQuaternion(_q);
+  g.translate((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, (a.z + b.z) * 0.5);
+  return g;
+}
+
+/** A flat-ish irregular stone built from a low-detail icosahedron. */
+function stoneBlob({ detail = 2, sx = 1, sy = 1, sz = 1, seed = 1, jag = 1, x = 0, y = 0, z = 0, ry = 0, rz = 0, color = '#8a8a82', moss = 0, wet = 0 }) {
+  let geo = new THREE.IcosahedronGeometry(1, detail);
+  geo.deleteAttribute('uv');
+  geo.deleteAttribute('normal');
+  const pos = geo.getAttribute('position');
+  const rng = rngFor(seed * 977 + 13);
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i).normalize();
+    const n1 = fbm2(v.x * 2.3 + seed, v.z * 2.1 - v.y * 1.7, 4);
+    const n2 = Math.sin(v.x * 6.8 + seed * 2.3) * Math.sin(v.z * 5.9 - v.y * 3.1) * 0.5 + 0.5;
+    const radial = 1 + (n1 - 0.5) * 0.62 + (n2 - 0.5) * 0.2 * jag;
+    pos.setXYZ(i, v.x * sx * radial, v.y * sy * radial, v.z * sz * radial);
+  }
+  // Weld first so the rock reads as one weathered mass instead of facets.
+  const welded = mergeVertices(geo, 1e-4);
+  geo.dispose();
+  geo = welded;
+  const wpos = geo.getAttribute('position');
+  const uv = new Float32Array(wpos.count * 2);
+  const col = new Float32Array(wpos.count * 3);
+  const dir = new THREE.Vector3();
+  for (let i = 0; i < wpos.count; i++) {
+    dir.set(wpos.getX(i) / sx, wpos.getY(i) / sy, wpos.getZ(i) / sz).normalize();
+    uv[i * 2] = (wpos.getX(i) + wpos.getZ(i)) * 0.24;
+    uv[i * 2 + 1] = (wpos.getY(i) + wpos.getZ(i)) * 0.24;
+    const n2 = Math.sin(dir.x * 6.8 + seed * 2.3) * Math.sin(dir.z * 5.9 - dir.y * 3.1) * 0.5 + 0.5;
+    _c.set(color).multiplyScalar(0.86 + rng() * 0.3);
+    if (moss > 0 && dir.y > 0.08 && n2 > 0.5 - moss * 0.3) _c.lerp(new THREE.Color('#4d6134'), moss * 0.8);
+    if (wet > 0 && dir.y < -0.05) _c.lerp(new THREE.Color('#20262a'), wet * 0.35);
+    col[i * 3] = _c.r;
+    col[i * 3 + 1] = _c.g;
+    col[i * 3 + 2] = _c.b;
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.computeVertexNormals();
+  _e.set(0, ry, rz, 'YXZ');
+  geo.applyMatrix4(_m.makeRotationFromEuler(_e));
+  geo.translate(x, y, z);
+  return geo;
+}
+
+// ---------------------------------------------------------------------------
+// Canvas painting helpers
+// ---------------------------------------------------------------------------
+
+function makeCanvas(w, h = w) {
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  return [canvas, canvas.getContext('2d')];
+}
+
+function rgba(hex, a) {
+  const h = hex[0] === '#' ? hex.slice(1) : hex;
+  const v = h.length === 3 ? h.split('').map((ch) => ch + ch).join('') : h;
+  const r = parseInt(v.slice(0, 2), 16);
+  const g = parseInt(v.slice(2, 4), 16);
+  const b = parseInt(v.slice(4, 6), 16);
+  return `rgba(${r},${g},${b},${a})`;
+}
+
+/** Draw a small feature at every wrapped position so the tile is seamless. */
+function wrappedDraw(ctx, S, x, y, rx, ry, fn) {
+  const xs = [0];
+  if (x - rx < 0) xs.push(S);
+  if (x + rx > S) xs.push(-S);
+  const ys = [0];
+  if (y - ry < 0) ys.push(S);
+  if (y + ry > S) ys.push(-S);
+  for (let i = 0; i < xs.length; i++) {
+    for (let j = 0; j < ys.length; j++) {
+      ctx.save();
+      ctx.translate(xs[i], ys[j]);
+      fn();
+      ctx.restore();
+    }
+  }
+}
+
+function softBlob(ctx, S, x, y, r, hex, alpha) {
+  wrappedDraw(ctx, S, x, y, r, r, () => {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, rgba(hex, alpha));
+    g.addColorStop(0.6, rgba(hex, alpha * 0.5));
+    g.addColorStop(1, rgba(hex, 0));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, TAU);
+    ctx.fill();
+  });
+}
+
+function mottle(ctx, S, rng, count, palette, alpha, rMin, rMax) {
+  for (let i = 0; i < count; i++) {
+    softBlob(ctx, S, rng() * S, rng() * S, randRange(rng, rMin, rMax), palette[(rng() * palette.length) | 0], alpha);
+  }
+}
+
+/** Grayscale detail (bump/roughness) derived from a painted colour tile. */
+function detailFrom(colorCanvas, contrast = 1.3, brightness = 1.04, blur = 0) {
+  const [canvas, ctx] = makeCanvas(colorCanvas.width, colorCanvas.height);
+  ctx.filter = `grayscale(1) contrast(${contrast}) brightness(${brightness})${blur ? ` blur(${blur}px)` : ''}`;
+  ctx.drawImage(colorCanvas, 0, 0);
+  ctx.filter = 'none';
+  return canvas;
+}
+
+// ---------------------------------------------------------------------------
+// Texture tiles: banana-leaf thatch
+// ---------------------------------------------------------------------------
+
+function paintThatch() {
+  const S = 512;
+  const [color, ctx] = makeCanvas(S);
+  const rng = rngFor(0x71a7);
+  ctx.fillStyle = '#36351e';
+  ctx.fillRect(0, 0, S, S);
+  mottle(ctx, S, rng, 46, ['#444326', '#514c2a', '#2e2f1b', '#5e5733'], 0.55, 40, 120);
+
+  ctx.lineCap = 'round';
+  const tones = ['#55522d', '#635e37', '#4a5029', '#706840', '#414722', '#7a7149', '#5a542f', '#665b33'];
+  const ribs = ['#82784d', '#434123', '#8f8457'];
+  for (let i = 0; i < 84; i++) {
+    const x = rng() * S;
+    const y = rng() * S;
+    const len = 150 + rng() * 280;
+    const wid = 7 + rng() * 16;
+    const droop = (rng() - 0.5) * 46;
+    const tone = tones[(rng() * tones.length) | 0];
+    const rib = ribs[(rng() * ribs.length) | 0];
+    const dry = rng() < 0.4;
+    const draw = (ox, oy) => {
+      const x0 = x + ox;
+      const y0 = y + oy;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0 - wid * 0.5);
+      ctx.bezierCurveTo(
+        x0 + len * 0.32, y0 - wid * 0.55 + droop * 0.22,
+        x0 + len * 0.68, y0 - wid * 0.35 + droop * 0.72,
+        x0 + len, y0 + droop
+      );
+      ctx.bezierCurveTo(
+        x0 + len * 0.68, y0 + wid * 0.35 + droop * 0.72,
+        x0 + len * 0.32, y0 + wid * 0.55 + droop * 0.22,
+        x0, y0 + wid * 0.5
+      );
+      ctx.closePath();
+      ctx.fillStyle = tone;
+      ctx.fill();
+      ctx.strokeStyle = rgba('#2f2d1a', 0.4);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      // central rib
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.quadraticCurveTo(x0 + len * 0.5, y0 + droop * 0.5, x0 + len, y0 + droop);
+      ctx.strokeStyle = rgba(rib, 0.62);
+      ctx.lineWidth = 1.7;
+      ctx.stroke();
+      // parallel veins
+      ctx.strokeStyle = rgba('#3f3d22', 0.24);
+      ctx.lineWidth = 0.9;
+      for (let v = 1; v < 14; v++) {
+        const t = v / 14;
+        const px = x0 + len * t;
+        const py = y0 + droop * t * 0.95;
+        const half = wid * 0.5 * (1 - t * 0.85);
+        const reach = 8 + t * 9;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px + reach, py - half * 0.92);
+        ctx.moveTo(px, py);
+        ctx.lineTo(px + reach, py + half * 0.92);
+        ctx.stroke();
+      }
+      if (dry) {
+        ctx.strokeStyle = rgba('#a08d5c', 0.55);
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(x0 + len * 0.72, y0 + droop * 0.72 - wid * 0.2);
+        ctx.quadraticCurveTo(x0 + len * 0.9, y0 + droop * 0.9 - wid * 0.4, x0 + len * 1.02, y0 + droop - wid * 0.2);
+        ctx.stroke();
+      }
+    };
+    for (let ox = -S; ox <= S; ox += S) {
+      for (let oy = -S; oy <= S; oy += S) {
+        if (x + ox + len < -12 || x + ox > S + 12) continue;
+        if (y + oy < -130 || y + oy > S + 130) continue;
+        draw(ox, oy);
+      }
+    }
+  }
+
+  // Loose fibres and torn leaf shards catch the lantern.
+  for (let i = 0; i < 240; i++) {
+    const x = rng() * S;
+    const y = rng() * S;
+    const ang = -0.5 + rng() * 1.0;
+    const len = 8 + rng() * 34;
+    wrappedDraw(ctx, S, x, y, len, len, () => {
+      ctx.strokeStyle = rgba(rng() > 0.5 ? '#a39663' : '#3c3a20', 0.28);
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.quadraticCurveTo(x + len * 0.5, y + Math.sin(ang) * len * 0.4 + 2, x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      ctx.stroke();
+    });
+  }
+  mottle(ctx, S, rng, 20, ['#b3a97f', '#8f9068'], 0.11, 30, 90);
+  return color;
+}
+
+// ---------------------------------------------------------------------------
+// Texture tile: woven palm / banana leaf
+// ---------------------------------------------------------------------------
+
+function paintWeave() {
+  const S = 512;
+  const cells = 12;
+  const cell = S / cells;
+  const [color, ctx] = makeCanvas(S);
+  const rng = rngFor(0x3e11);
+  ctx.fillStyle = '#332f1d';
+  ctx.fillRect(0, 0, S, S);
+  const hTones = ['#8d8253', '#827a4c', '#94895a', '#88804f'];
+  const vTones = ['#716d42', '#7b7447', '#6a663a', '#7f7549'];
+  const inset = 1.7;
+  for (let j = 0; j < cells; j++) {
+    for (let i = 0; i < cells; i++) {
+      const isH = ((i + j) & 1) === 0;
+      const x = i * cell;
+      const y = j * cell;
+      ctx.fillStyle = isH ? hTones[(rng() * hTones.length) | 0] : vTones[(rng() * vTones.length) | 0];
+      ctx.fillRect(x + inset, y + inset, cell - inset * 2, cell - inset * 2);
+
+      // soft shading so the strip reads as a rounded ribbon
+      const shade = ctx.createLinearGradient(x + inset, y + inset, x + cell - inset, y + cell - inset);
+      shade.addColorStop(0, rgba('#e8d79f', 0.07));
+      shade.addColorStop(0.45, rgba('#000000', 0));
+      shade.addColorStop(1, rgba('#1d1a0c', 0.2));
+      ctx.fillStyle = shade;
+      ctx.fillRect(x + inset, y + inset, cell - inset * 2, cell - inset * 2);
+
+      // fibres run along the visible strip
+      const lines = 4;
+      for (let k = 1; k < lines; k++) {
+        const wobble = (rng() - 0.5) * 1.6;
+        ctx.strokeStyle = rgba('#2c2917', 0.1 + rng() * 0.09);
+        ctx.lineWidth = 0.7 + rng() * 0.6;
+        ctx.beginPath();
+        if (isH) {
+          const yy = y + inset + ((cell - inset * 2) * k) / lines;
+          ctx.moveTo(x + inset + 1, yy);
+          ctx.quadraticCurveTo(x + cell * 0.5, yy + wobble, x + cell - inset - 1, yy - wobble * 0.6);
+        } else {
+          const xx = x + inset + ((cell - inset * 2) * k) / lines;
+          ctx.moveTo(xx, y + inset + 1);
+          ctx.quadraticCurveTo(xx + wobble, y + cell * 0.5, xx - wobble * 0.6, y + cell - inset - 1);
+        }
+        ctx.stroke();
+      }
+      // subtle highlight along the raised edge
+      ctx.strokeStyle = rgba('#d8c98c', 0.1);
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      if (isH) {
+        ctx.moveTo(x + inset + 1, y + inset + 1.2);
+        ctx.lineTo(x + cell - inset - 1, y + inset + 0.5);
+      } else {
+        ctx.moveTo(x + inset + 1.2, y + inset + 1);
+        ctx.lineTo(x + inset + 0.5, y + cell - inset - 1);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // Worn patches where a strip has bleached in the sun.
+  for (let i = 0; i < 20; i++) {
+    softBlob(ctx, S, rng() * S, rng() * S, randRange(rng, 18, 70), '#bcab77', 0.08);
+  }
+  for (let i = 0; i < 14; i++) {
+    softBlob(ctx, S, rng() * S, rng() * S, randRange(rng, 14, 50), '#2f2c18', 0.1);
+  }
+  return color;
+}
+
+// ---------------------------------------------------------------------------
+// Texture tile: bamboo with nodes
+// ---------------------------------------------------------------------------
+
+function paintBamboo() {
+  const W = 512;
+  const H = 256;
+  const [color, ctx] = makeCanvas(W, H);
+  const rng = rngFor(0x1b0b);
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#7c7449');
+  grad.addColorStop(0.35, '#9e9160');
+  grad.addColorStop(0.7, '#8c8052');
+  grad.addColorStop(1, '#6d6541');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // long fibres running with the culm
+  for (let i = 0; i < 260; i++) {
+    const y0 = rng() * H;
+    const light = rng() > 0.44;
+    const alpha = 0.05 + rng() * 0.12;
+    const lineW = 0.6 + rng() * 1.5;
+    const periods = 2 + ((rng() * 5) | 0);
+    const phase = rng() * TAU;
+    const amp = 0.5 + rng() * 2.2;
+    const ys = [0];
+    if (y0 < 4) ys.push(H);
+    if (y0 > H - 4) ys.push(-H);
+    for (const oy of ys) {
+      ctx.strokeStyle = rgba(light ? '#cfbd82' : '#4b4428', alpha);
+      ctx.lineWidth = lineW;
+      ctx.beginPath();
+      for (let k = 0; k <= 24; k++) {
+        const x = (k / 24) * W;
+        const y = y0 + oy + Math.sin((k / 24) * TAU * periods + phase) * amp;
+        if (k === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // Node: a raised collar with a dark ring and a pale lip.
+  const nodes = [W * 0.52, W * 0.995];
+  for (const nx of nodes) {
+    ctx.fillStyle = rgba('#3e3a24', 0.85);
+    ctx.fillRect(nx - 3.5, 0, 7, H);
+    ctx.fillStyle = rgba('#b9a86d', 0.44);
+    ctx.fillRect(nx - 8, 0, 4, H);
+    ctx.fillStyle = rgba('#2f2b18', 0.52);
+    ctx.fillRect(nx + 4, 0, 3.5, H);
+    // pale ring / salt bloom around the joint
+    for (let i = 0; i < 9; i++) {
+      const yy = (i / 9) * H + randRange(rng, -6, 6);
+      ctx.fillStyle = rgba('#d6c78f', 0.13);
+      ctx.beginPath();
+      ctx.ellipse(nx + (rng() - 0.5) * 22, yy, 10 + rng() * 16, 3 + rng() * 5, 0, 0, TAU);
+      ctx.fill();
+    }
+    // fine split running out of the node
+    ctx.strokeStyle = rgba('#332f1c', 0.5);
+    ctx.lineWidth = 1;
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.moveTo(nx + (rng() - 0.5) * 8, rng() * H);
+      ctx.quadraticCurveTo(nx + randRange(rng, -30, 30), rng() * H, nx + randRange(rng, -70, 70), rng() * H);
+      ctx.stroke();
+    }
+  }
+
+  // Weathering: lichen, stains, sun bleach.
+  for (let i = 0; i < 26; i++) {
+    const x = rng() * W;
+    const y = rng() * H;
+    const r = randRange(rng, 6, 26);
+    const hex = rng() > 0.5 ? '#8c9364' : '#4a4830';
+    for (const ox of [-W, 0, W]) {
+      for (const oy of [-H, 0, H]) {
+        if (x + ox < -30 || x + ox > W + 30 || y + oy < -30 || y + oy > H + 30) continue;
+        const g = ctx.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+        g.addColorStop(0, rgba(hex, 0.14));
+        g.addColorStop(1, rgba(hex, 0));
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x + ox, y + oy, r, 0, TAU);
+        ctx.fill();
+      }
+    }
+  }
+  // lengthwise dark streaks (water run-off)
+  for (let i = 0; i < 14; i++) {
+    ctx.strokeStyle = rgba('#3b3822', 0.16 + rng() * 0.12);
+    ctx.lineWidth = 1 + rng() * 3;
+    const y = rng() * H;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.bezierCurveTo(W * 0.3, y + rng() * 8, W * 0.7, y - rng() * 8, W, y + (rng() - 0.5) * 4);
+    ctx.stroke();
+  }
+  return color;
+}
+
+// ---------------------------------------------------------------------------
+// Texture tile: weathered driftwood
+// ---------------------------------------------------------------------------
+
+function paintDriftwood() {
+  const S = 512;
+  const [color, ctx] = makeCanvas(S);
+  const rng = rngFor(0x5d41);
+  ctx.fillStyle = '#7a705e';
+  ctx.fillRect(0, 0, S, S);
+  mottle(ctx, S, rng, 40, ['#8b8069', '#6a6152', '#948a74', '#5f584a'], 0.5, 40, 130);
+
+  // The grain runs along the local U axis (the long side of a plank).
+  for (let i = 0; i < 190; i++) {
+    const y0 = rng() * S;
+    const amp = 1 + rng() * 4;
+    const periods = 2 + ((rng() * 8) | 0);
+    const phase = rng() * TAU;
+    const light = rng() > 0.5;
+    const alpha = 0.06 + rng() * 0.16;
+    const ys = [0];
+    if (y0 < 6) ys.push(S);
+    if (y0 > S - 6) ys.push(-S);
+    for (const oy of ys) {
+      ctx.strokeStyle = rgba(light ? '#b5a78f' : '#4c4538', alpha);
+      ctx.lineWidth = 0.7 + rng() * 1.7;
+      ctx.beginPath();
+      for (let k = 0; k <= 32; k++) {
+        const x = (k / 32) * S;
+        const y = y0 + oy + Math.sin((k / 32) * TAU * periods + phase) * amp;
+        if (k === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // Knots with growth rings.
+  for (let i = 0; i < 5; i++) {
+    const x = rng() * S;
+    const y = rng() * S;
+    const rx = randRange(rng, 7, 17);
+    const ry = rx * randRange(rng, 0.45, 0.8);
+    const ang = (rng() - 0.5) * 0.5;
+    wrappedDraw(ctx, S, x, y, rx * 2, ry * 2, () => {
+      for (let r = 0; r < 4; r++) {
+        ctx.strokeStyle = rgba(r === 0 ? '#3f382b' : '#5b5040', 0.45 - r * 0.07);
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.ellipse(x, y, rx + r * 4.5, ry + r * 3.2, ang, 0, TAU);
+        ctx.stroke();
+      }
+      ctx.fillStyle = rgba('#3b3327', 0.8);
+      ctx.beginPath();
+      ctx.ellipse(x, y, rx * 0.45, ry * 0.45, ang, 0, TAU);
+      ctx.fill();
+    });
+  }
+
+  // Splits and checks.
+  for (let i = 0; i < 12; i++) {
+    const x = rng() * S;
+    const y = rng() * S;
+    const len = randRange(rng, 26, 130);
+    const ang = (rng() - 0.5) * 0.7;
+    const pts = [];
+    for (let k = 0; k <= 8; k++) {
+      const t = k / 8;
+      pts.push([x + Math.cos(ang) * len * t + (rng() - 0.5) * 4, y + Math.sin(ang) * len * t + (rng() - 0.5) * 4]);
+    }
+    wrappedDraw(ctx, S, x + len * 0.5, y, len, len, () => {
+      ctx.strokeStyle = rgba('#2c2720', 0.5);
+      ctx.lineWidth = 0.9 + rng() * 1.6;
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0], pts[k][1]);
+      ctx.stroke();
+      ctx.strokeStyle = rgba('#c0b29a', 0.18);
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1] + 2);
+      for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0], pts[k][1] + 2);
+      ctx.stroke();
+    });
+  }
+
+  // Sun bleached high spots and wet dark runs.
+  mottle(ctx, S, rng, 22, ['#c3b59b', '#b0a38a'], 0.1, 24, 80);
+  mottle(ctx, S, rng, 16, ['#3e3a31', '#4a4438'], 0.15, 30, 100);
+  for (let i = 0; i < 5; i++) {
+    ctx.strokeStyle = rgba('#3a352c', 0.12);
+    ctx.lineWidth = 6 + rng() * 14;
+    const x = rng() * S;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.bezierCurveTo(x + randRange(rng, -20, 20), S * 0.4, x + randRange(rng, -24, 24), S * 0.7, x + randRange(rng, -16, 16), S);
+    ctx.stroke();
+  }
+  return color;
+}
+
+// ---------------------------------------------------------------------------
+// Texture tile: layered hide / fur
+// ---------------------------------------------------------------------------
+
+function paintHide() {
+  const S = 512;
+  const [color, ctx] = makeCanvas(S);
+  const rng = rngFor(0x77c3);
+  const base = ctx.createLinearGradient(0, 0, 0, S);
+  base.addColorStop(0, '#6b4c34');
+  base.addColorStop(0.45, '#846146');
+  base.addColorStop(1, '#5d402c');
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, S, S);
+
+  // Broad mottling: the uneven colour of a smoke-cured hide.
+  mottle(ctx, S, rng, 46, ['#a2835f', '#6f5138', '#b89a74', '#523a28', '#8e6b4b'], 0.32, 40, 150);
+
+  // Fur, short strokes biased along the lay of the coat.
+  ctx.lineCap = 'round';
+  const furTones = ['#3f2c1e', '#a8875f', '#c2a67e', '#6b4f36', '#d1b992', '#543c29'];
+  for (let i = 0; i < 1100; i++) {
+    const x = rng() * S;
+    const y = rng() * S;
+    const len = 4 + rng() * 11;
+    const a = -0.55 + (rng() - 0.5) * 1.15;
+    const dx = Math.cos(a) * len;
+    const dy = Math.sin(a) * len;
+    const tone = furTones[(rng() * furTones.length) | 0];
+    const alpha = 0.1 + rng() * 0.24;
+    wrappedDraw(ctx, S, x, y, Math.abs(dx) + 2, Math.abs(dy) + 2, () => {
+      ctx.strokeStyle = rgba(tone, alpha);
+      ctx.lineWidth = 0.7 + rng() * 1.2;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.quadraticCurveTo(x + dx * 0.5 + (rng() - 0.5) * 3, y + dy * 0.5 + (rng() - 0.5) * 3, x + dx, y + dy);
+      ctx.stroke();
+    });
+  }
+
+  // Old scars and a stitched seam across one corner.
+  for (let i = 0; i < 4; i++) {
+    const x = rng() * S;
+    const y = rng() * S;
+    const len = randRange(rng, 30, 110);
+    ctx.strokeStyle = rgba('#c8ac84', 0.28);
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + len * 0.5, y + 14, x + len, y + 2);
+    ctx.stroke();
+  }
+  const seamX = S * 0.78;
+  ctx.strokeStyle = rgba('#3c2b1e', 0.5);
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(seamX, 0);
+  ctx.bezierCurveTo(seamX + 8, S * 0.3, seamX - 8, S * 0.7, seamX + 4, S);
+  ctx.stroke();
+  for (let i = 0; i < 16; i++) {
+    const y = (i / 16) * S;
+    ctx.strokeStyle = rgba('#cbb08a', 0.42);
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(seamX - 8, y);
+    ctx.lineTo(seamX + 10, y + 4);
+    ctx.stroke();
+  }
+
+  // Grease-dark patches where heads and hands rest.
+  mottle(ctx, S, rng, 10, ['#3a2a1d'], 0.18, 50, 130);
+  return color;
+}
+
+// ---------------------------------------------------------------------------
+// Texture tile: woven palm mat
+// ---------------------------------------------------------------------------
+
+function paintMat() {
+  const S = 512;
+  const [color, ctx] = makeCanvas(S);
+  const rng = rngFor(0x2fa9);
+  // Warm aged woven-reed mat with fine 2-over-2 twill/herringbone texture
+  // (replaces the old coarse 16x16 checkerboard squares).
+  ctx.fillStyle = '#3b3320';
+  ctx.fillRect(0, 0, S, S);
+
+  const strips = 48;
+  const step = S / strips;
+  const warpTones = ['#8f7e54', '#7e6f48', '#9c8b5e', '#746743', '#88784e', '#a39264'];
+  const weftTones = ['#786944', '#6d5f3c', '#85754d', '#655838', '#918056'];
+
+  // Subtle horizontal weft fibers underneath
+  for (let r = 0; r < strips; r++) {
+    const y = r * step;
+    const tone = weftTones[(rng() * weftTones.length) | 0];
+    ctx.fillStyle = tone;
+    ctx.fillRect(0, y + 0.6, S, step - 1.2);
+    // Fine individual reed veins along the strip
+    ctx.strokeStyle = rgba('#2d2616', 0.22);
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.moveTo(0, y + step * 0.35);
+    ctx.lineTo(S, y + step * 0.35 + (rng() - 0.5) * 1.2);
+    ctx.moveTo(0, y + step * 0.7);
+    ctx.lineTo(S, y + step * 0.7 + (rng() - 0.5) * 1.2);
+    ctx.stroke();
+  }
+
+  // Twill 2-over-2 interlocking reed passes (creates organic diagonal grain)
+  for (let r = 0; r < strips; r++) {
+    for (let c = 0; c < strips; c++) {
+      const phase = (c + r) % 4;
+      const isWarp = phase < 2;
+      if (!isWarp) continue;
+      const x = c * step;
+      const y = r * step;
+      const base = warpTones[((c * 3 + r * 5 + ((rng() * 3) | 0)) % warpTones.length)];
+      const grad = ctx.createLinearGradient(x, y, x, y + step);
+      grad.addColorStop(0, rgba('#2b2414', 0.34));
+      grad.addColorStop(0.22, base);
+      grad.addColorStop(0.78, base);
+      grad.addColorStop(1, rgba('#2b2414', 0.34));
+      ctx.fillStyle = grad;
+      ctx.fillRect(x + 0.5, y - 0.3, step - 1.0, step + 0.6);
+
+      // Subtle highlight along center of reed strand
+      ctx.strokeStyle = rgba('#c7b585', 0.16);
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(x + step * 0.5, y);
+      ctx.lineTo(x + step * 0.5 + (rng() - 0.5) * 0.9, y + step);
+      ctx.stroke();
+    }
+  }
+
+  // Organic sun-fade, dampness patina and natural reed wear across the whole mat
+  mottle(ctx, S, rng, 28, ['#b8a675', '#5a5033', '#7a6d48'], 0.14, 28, 100);
+  for (let i = 0; i < 10; i++) {
+    softBlob(ctx, S, rng() * S, rng() * S, randRange(rng, 26, 75), '#352e1d', 0.15);
+  }
+  // Occasional loose straw fibers catching warm lantern light
+  for (let i = 0; i < 90; i++) {
+    const x = rng() * S;
+    const y = rng() * S;
+    const horiz = rng() > 0.5;
+    const len = 10 + rng() * 26;
+    ctx.strokeStyle = rgba(rng() > 0.45 ? '#baa878' : '#3a321e', 0.22);
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + (horiz ? len : (rng() - 0.5) * 3), y + (horiz ? (rng() - 0.5) * 3 : len));
+    ctx.stroke();
+  }
+  return color;
+}
+
+// ---------------------------------------------------------------------------
+// Texture tile: hand-thrown clay
+// ---------------------------------------------------------------------------
+
+function paintClay() {
+  const S = 256;
+  const [color, ctx] = makeCanvas(S);
+  const rng = rngFor(0x61d5);
+  ctx.fillStyle = '#8c5a3e';
+  ctx.fillRect(0, 0, S, S);
+  mottle(ctx, S, rng, 26, ['#a06a49', '#7a4c33', '#b17a55', '#6b402b'], 0.4, 16, 70);
+
+  // Throwing rings.
+  for (let i = 0; i < 26; i++) {
+    const y = (i / 26) * S + randRange(rng, -2, 2);
+    ctx.strokeStyle = rgba(rng() > 0.5 ? '#c08a62' : '#5f3823', 0.16 + rng() * 0.12);
+    ctx.lineWidth = 0.8 + rng() * 2.2;
+    ctx.beginPath();
+    for (let k = 0; k <= 16; k++) {
+      const x = (k / 16) * S;
+      const yy = y + Math.sin((k / 16) * TAU * 2 + i) * 1.5;
+      if (k === 0) ctx.moveTo(x, yy);
+      else ctx.lineTo(x, yy);
+    }
+    ctx.stroke();
+  }
+  // Finger smears.
+  for (let i = 0; i < 12; i++) {
+    const x = rng() * S;
+    const y = rng() * S;
+    ctx.strokeStyle = rgba('#c08f68', 0.14);
+    ctx.lineWidth = 2 + rng() * 4;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + randRange(rng, 8, 30), y + randRange(rng, -8, 8), x + randRange(rng, 16, 44), y + randRange(rng, -14, 14));
+    ctx.stroke();
+  }
+  // Grog and sand grains.
+  for (let i = 0; i < 420; i++) {
+    const x = rng() * S;
+    const y = rng() * S;
+    const r = 0.4 + rng() * 1.4;
+    ctx.fillStyle = rgba(rng() > 0.6 ? '#d9b28a' : '#5a3622', 0.16 + rng() * 0.3);
+    wrappedDraw(ctx, S, x, y, r, r, () => {
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, TAU);
+      ctx.fill();
+    });
+  }
+  mottle(ctx, S, rng, 8, ['#d2ad86'], 0.1, 20, 60);
+  return color;
+}
+
+// ---------------------------------------------------------------------------
+// Texture tile: shell (mother-of-pearl ridges)
+// ---------------------------------------------------------------------------
+
+function paintShell() {
+  const S = 256;
+  const [color, ctx] = makeCanvas(S);
+  const rng = rngFor(0x9a13);
+  const originX = S * 0.5;
+  const originY = S * 1.18;
+  const base = ctx.createRadialGradient(originX, originY, 10, originX, originY, S * 1.1);
+  base.addColorStop(0, '#efe3ca');
+  base.addColorStop(0.55, '#dccdb0');
+  base.addColorStop(1, '#c6b093');
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, S, S);
+
+  // Radiating ribs.
+  for (let i = 0; i < 26; i++) {
+    const a = Math.PI + (i / 25) * Math.PI;
+    const x2 = originX + Math.cos(a) * S * 1.4;
+    const y2 = originY + Math.sin(a) * S * 1.4;
+    ctx.strokeStyle = rgba(i % 2 ? '#a98f74' : '#f6ecd8', 0.22 + rng() * 0.1);
+    ctx.lineWidth = 1.2 + rng() * 2.6;
+    ctx.beginPath();
+    ctx.moveTo(originX, originY);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+  // Growth bands.
+  for (let r = 0.16; r < 1.15; r += 0.1) {
+    ctx.strokeStyle = rgba('#b39a7d', 0.12);
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(originX, originY, S * r, Math.PI, TAU);
+    ctx.stroke();
+  }
+  // Pearlescent shimmer.
+  for (let i = 0; i < 10; i++) {
+    softBlob(ctx, S, rng() * S, rng() * S, randRange(rng, 20, 60), rng() > 0.5 ? '#e7d7f2' : '#d6eef0', 0.12);
+  }
+  for (let i = 0; i < 8; i++) {
+    softBlob(ctx, S, rng() * S, rng() * S, randRange(rng, 14, 44), '#b3806b', 0.1);
+  }
+  return color;
+}
+
+// ---------------------------------------------------------------------------
+// Texture tile: patchwork blanket
+// ---------------------------------------------------------------------------
+
+function paintPatchwork() {
+  const S = 256;
+  const [color, ctx] = makeCanvas(S);
+  const rng = rngFor(0x4c2d);
+  ctx.fillStyle = '#4f4534';
+  ctx.fillRect(0, 0, S, S);
+  const palette = ['#7c6246', '#94805a', '#646e5a', '#84624c', '#a89a7c', '#5f6570', '#786a52', '#9c8664', '#6f6047'];
+  const cells = 6;
+  const cw = S / cells;
+  for (let j = 0; j < cells; j++) {
+    for (let i = 0; i < cells; i++) {
+      const x = i * cw;
+      const y = j * cw;
+      const tone = palette[(rng() * palette.length) | 0];
+      ctx.fillStyle = tone;
+      ctx.fillRect(x + 1.5, y + 1.5, cw - 3, cw - 3);
+      // weave
+      for (let k = 0; k < cw; k += 3) {
+        ctx.strokeStyle = rgba(k % 6 === 0 ? '#ffffff' : '#000000', 0.032);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x + 1.5, y + k + 1.5);
+        ctx.lineTo(x + cw - 1.5, y + k + 1.5);
+        ctx.moveTo(x + k + 1.5, y + 1.5);
+        ctx.lineTo(x + k + 1.5, y + cw - 1.5);
+        ctx.stroke();
+      }
+      // stitched seam around each patch
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = rgba('#d8c9a6', 0.2);
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 3, y + 3, cw - 6, cw - 6);
+      ctx.setLineDash([]);
+      // fabric fade and dirt
+      const g = ctx.createLinearGradient(x, y, x + cw, y + cw);
+      g.addColorStop(0, rgba('#ffffff', 0.05));
+      g.addColorStop(1, rgba('#1e1a12', 0.16));
+      ctx.fillStyle = g;
+      ctx.fillRect(x + 1.5, y + 1.5, cw - 3, cw - 3);
+    }
+  }
+  // frayed threads and stains
+  for (let i = 0; i < 70; i++) {
+    const x = rng() * S;
+    const y = rng() * S;
+    ctx.strokeStyle = rgba('#d8c9a8', 0.14);
+    ctx.lineWidth = 0.6;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + randRange(rng, -9, 9), y + randRange(rng, -9, 9));
+    ctx.stroke();
+  }
+  mottle(ctx, S, rng, 12, ['#3a3022', '#5c503a'], 0.13, 14, 46);
+  return color;
+}
+
+// ---------------------------------------------------------------------------
+// Texture tile: weathered canvas tarp
+// ---------------------------------------------------------------------------
+
+function paintTarp() {
+  const S = 256;
+  const [color, ctx] = makeCanvas(S);
+  const rng = rngFor(0x3a6b);
+  ctx.fillStyle = '#7b7360';
+  ctx.fillRect(0, 0, S, S);
+
+  // Canvas weave: diagonal-ish crossings of warp and weft.
+  for (let i = -S; i < S * 2; i += 4) {
+    ctx.strokeStyle = rgba(i % 8 === 0 ? '#c2b898' : '#5d5647', 0.1);
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i + S, S);
+    ctx.moveTo(i, S);
+    ctx.lineTo(i + S, 0);
+    ctx.stroke();
+  }
+
+  // Patched square with visible stitches.
+  const px = S * 0.56;
+  const py = S * 0.22;
+  const pw = S * 0.32;
+  const ph = S * 0.28;
+  ctx.fillStyle = '#8c8269';
+  ctx.fillRect(px, py, pw, ph);
+  ctx.setLineDash([3, 3]);
+  ctx.strokeStyle = rgba('#382f25', 0.5);
+  ctx.lineWidth = 1.1;
+  ctx.strokeRect(px + 2, py + 2, pw - 4, ph - 4);
+  ctx.setLineDash([]);
+  for (let i = 0; i < 18; i++) {
+    const t = i / 18;
+    ctx.strokeStyle = rgba('#d3c7a8', 0.4);
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(px + t * pw, py + 1);
+    ctx.lineTo(px + t * pw + 3, py - 3);
+    ctx.moveTo(px + t * pw, py + ph - 1);
+    ctx.lineTo(px + t * pw + 3, py + ph + 3);
+    ctx.stroke();
+  }
+
+  // Mildew, rust-orange stains and salt marks.
+  mottle(ctx, S, rng, 18, ['#4a4a38', '#8f8e6c', '#35352b'], 0.22, 14, 60);
+  mottle(ctx, S, rng, 8, ['#9a6b42', '#b08a5a'], 0.12, 18, 50);
+  mottle(ctx, S, rng, 10, ['#d6cdb2'], 0.14, 10, 34);
+  // Seams.
+  for (let i = 0; i < 3; i++) {
+    const x = S * (0.15 + i * 0.3);
+    ctx.strokeStyle = rgba('#403a2e', 0.3);
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.bezierCurveTo(x + 4, S * 0.35, x - 4, S * 0.7, x + 2, S);
+    ctx.stroke();
+  }
+  return color;
+}
+
+// ---------------------------------------------------------------------------
+// Cut-out tiles: fern frond, vine leaf, dried fish, glow
+// ---------------------------------------------------------------------------
+
+function paintFern() {
+  const S = 256;
+  const [color, ctx] = makeCanvas(S);
+  const rng = rngFor(0x6b21);
+  // A whole clump of fronds fans out of the root, so one crossed card reads as
+  // a fern bush rather than a single blade.
+  const rootX = S * 0.5;
+  const rootY = S * 0.995;
+  const fronds = [
+    { a: -2.3, len: 0.84 },
+    { a: -1.98, len: 0.94 },
+    { a: -1.66, len: 1.0 },
+    { a: -1.34, len: 0.95 },
+    { a: -1.04, len: 0.86 },
+    { a: -0.76, len: 0.72 },
+  ];
+  for (let f = 0; f < fronds.length; f++) {
+    const fr = fronds[f];
+    const dx = Math.cos(fr.a);
+    const dy = Math.sin(fr.a);
+    const len = fr.len * S * 0.47;
+    const tipX = rootX + dx * len;
+    const tipY = rootY + dy * len;
+    const stem = ctx.createLinearGradient(rootX, rootY, tipX, tipY);
+    stem.addColorStop(0, '#40562c');
+    stem.addColorStop(1, '#7b8e47');
+    ctx.strokeStyle = stem;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(rootX, rootY);
+    ctx.quadraticCurveTo(rootX + dx * len * 0.55 - dy * len * 0.1, rootY + dy * len * 0.55 + dx * len * 0.1, tipX, tipY);
+    ctx.stroke();
+
+    const steps = 14;
+    for (let i = 0; i < steps; i++) {
+      const t = 0.08 + (i / steps) * 0.88;
+      const px = rootX + dx * len * t - dy * Math.sin(t * 2.6) * len * 0.05;
+      const py = rootY + dy * len * t + dx * Math.sin(t * 2.6) * len * 0.05;
+      const leafLen = (1 - t * 0.68) * S * 0.15 + 6;
+      for (const side of [-1, 1]) {
+        const ang = fr.a + side * (1.12 - t * 0.22);
+        const ex = Math.cos(ang);
+        const ey = Math.sin(ang);
+        ctx.save();
+        ctx.translate(px + ex * leafLen * 0.5, py + ey * leafLen * 0.5);
+        ctx.rotate(ang);
+        const lg = ctx.createLinearGradient(-leafLen * 0.5, 0, leafLen * 0.5, 0);
+        lg.addColorStop(0, '#3d532b');
+        lg.addColorStop(1, '#7e914b');
+        ctx.fillStyle = lg;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, leafLen * 0.5, 6.4 - t * 2.6, 0, 0, TAU);
+        ctx.fill();
+        ctx.strokeStyle = rgba('#2c3d20', 0.42);
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+        ctx.strokeStyle = rgba('#a3b16c', 0.35);
+        ctx.lineWidth = 0.6;
+        ctx.beginPath();
+        ctx.moveTo(-leafLen * 0.42, 0);
+        ctx.lineTo(leafLen * 0.42, 0);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+    // dry, sun-scorched frond tips
+    if (rng() < 0.5) {
+      ctx.fillStyle = rgba('#a38445', 0.35);
+      ctx.beginPath();
+      ctx.ellipse(tipX, tipY, 5 + rng() * 4, 8 + rng() * 5, fr.a, 0, TAU);
+      ctx.fill();
+    }
+  }
+  // Speckle so alpha-tested edges do not read flat.
+  for (let i = 0; i < 50; i++) {
+    const x = rng() * S;
+    const y = rng() * S;
+    ctx.fillStyle = rgba(rng() > 0.5 ? '#3a4c28' : '#8a9a55', 0.35);
+    ctx.beginPath();
+    ctx.arc(x, y, 0.8 + rng() * 1.6, 0, TAU);
+    ctx.fill();
+  }
+  return color;
+}
+
+function paintLeaf() {
+  const S = 128;
+  const [color, ctx] = makeCanvas(S);
+  const rng = rngFor(0x1f77);
+  ctx.translate(S * 0.5, S * 0.94);
+  ctx.rotate(-0.18);
+  const g = ctx.createLinearGradient(0, 0, 0, -S * 0.9);
+  g.addColorStop(0, '#3d5129');
+  g.addColorStop(0.6, '#587038');
+  g.addColorStop(1, '#7c8f4a');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.quadraticCurveTo(-S * 0.34, -S * 0.32, -S * 0.05, -S * 0.88);
+  ctx.quadraticCurveTo(0, -S * 0.94, S * 0.05, -S * 0.88);
+  ctx.quadraticCurveTo(S * 0.34, -S * 0.32, 0, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = rgba('#2c3d1f', 0.7);
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  ctx.strokeStyle = rgba('#a7b372', 0.55);
+  ctx.lineWidth = 1.3;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.quadraticCurveTo(0, -S * 0.5, 0, -S * 0.88);
+  ctx.stroke();
+  for (let i = 1; i < 7; i++) {
+    const t = i / 7;
+    const y = -S * 0.85 * t;
+    const w = S * 0.16 * Math.sin(t * Math.PI * 0.9);
+    ctx.strokeStyle = rgba('#2f4222', 0.32);
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(-w, y - 6);
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y - 6);
+    ctx.stroke();
+  }
+  // dry tip
+  ctx.fillStyle = rgba('#a98d50', 0.4);
+  ctx.beginPath();
+  ctx.ellipse(0, -S * 0.82, 5, 9, 0, 0, TAU);
+  ctx.fill();
+  void rng;
+  return color;
+}
+
+function paintFish() {
+  const S = 128;
+  const [color, ctx] = makeCanvas(S);
+  const rng = rngFor(0x8f31);
+  const g = ctx.createLinearGradient(0, 0, 0, S);
+  g.addColorStop(0, '#5b5a4e');
+  g.addColorStop(0.4, '#8d8674');
+  g.addColorStop(0.68, '#b3a98f');
+  g.addColorStop(1, '#d6cbb0');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, S, S);
+  // scale rows
+  for (let row = 0; row < 9; row++) {
+    const y = 12 + row * 12;
+    for (let col = 0; col < 13; col++) {
+      const x = (row % 2) * 5 + col * 10;
+      ctx.strokeStyle = rgba('#4d4a3d', 0.28);
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.arc(x, y, 6, 0.15 * Math.PI, 0.85 * Math.PI);
+      ctx.stroke();
+      ctx.strokeStyle = rgba('#e2d7ba', 0.22);
+      ctx.beginPath();
+      ctx.arc(x, y + 1, 5.2, 0.2 * Math.PI, 0.8 * Math.PI);
+      ctx.stroke();
+    }
+  }
+  // lateral line and dark back
+  ctx.strokeStyle = rgba('#3a3a31', 0.5);
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(0, S * 0.52);
+  ctx.bezierCurveTo(S * 0.3, S * 0.48, S * 0.7, S * 0.56, S, S * 0.5);
+  ctx.stroke();
+  ctx.fillStyle = rgba('#42433a', 0.3);
+  ctx.fillRect(0, 0, S, 14);
+  // salt crystals
+  for (let i = 0; i < 70; i++) {
+    ctx.fillStyle = rgba('#efe7d2', 0.16);
+    ctx.beginPath();
+    ctx.arc(rng() * S, rng() * S, 0.6 + rng() * 1.6, 0, TAU);
+    ctx.fill();
+  }
+  return color;
+}
+
+function paintGlow() {
+  const S = 128;
+  const [color, ctx] = makeCanvas(S);
+  const g = ctx.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+  g.addColorStop(0, 'rgba(255,246,224,0.95)');
+  g.addColorStop(0.25, 'rgba(255,220,168,0.5)');
+  g.addColorStop(0.55, 'rgba(255,178,104,0.16)');
+  g.addColorStop(1, 'rgba(255,150,70,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, S, S);
+  return color;
+}
+
+// ---------------------------------------------------------------------------
+// Fallback tiles used only when the caller does not pass the shared materials
+// ---------------------------------------------------------------------------
+
+function paintRopeFallback() {
+  const S = 256;
+  const [color, ctx] = makeCanvas(S);
+  const rng = rngFor(0x7c11);
+  ctx.fillStyle = '#5c4d34';
+  ctx.fillRect(0, 0, S, S);
+  const bands = 8;
+  const gap = S / bands;
+  const tones = ['#98815a', '#7f6b48', '#a68d63', '#6d5c3f'];
+  for (let k = -bands; k < bands * 2; k++) {
+    const y = k * gap;
+    ctx.strokeStyle = rgba(tones[(k + bands) % tones.length], 0.9);
+    ctx.lineWidth = gap * 0.52;
+    ctx.beginPath();
+    ctx.moveTo(-S, y);
+    for (let x = -S; x <= S * 2; x += S / 16) {
+      ctx.lineTo(x, y - x + Math.sin((x / S) * TAU * 2) * 3);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = rgba('#c6b184', 0.18);
+    ctx.lineWidth = gap * 0.14;
+    ctx.beginPath();
+    ctx.moveTo(-S, y - gap * 0.1);
+    for (let x = -S; x <= S * 2; x += S / 16) {
+      ctx.lineTo(x, y - x - gap * 0.1);
+    }
+    ctx.stroke();
+  }
+  for (let i = 0; i < 90; i++) {
+    ctx.strokeStyle = rgba('#3e3424', 0.22);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    const x = rng() * S;
+    const y = rng() * S;
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + randRange(rng, 6, 16), y - randRange(rng, 6, 16));
+    ctx.stroke();
+  }
+  return color;
+}
+
+function paintRockFallback() {
+  const S = 256;
+  const [color, ctx] = makeCanvas(S);
+  const rng = rngFor(0x0d1e);
+  ctx.fillStyle = '#5f5c54';
+  ctx.fillRect(0, 0, S, S);
+  mottle(ctx, S, rng, 70, ['#6e6a60', '#524f48', '#7b766a', '#45433d', '#66645a'], 0.5, 10, 60);
+  for (let i = 0; i < 24; i++) {
+    const x = rng() * S;
+    const y = rng() * S;
+    const len = randRange(rng, 12, 60);
+    wrappedDraw(ctx, S, x, y, len, len, () => {
+      ctx.strokeStyle = rgba('#33322d', 0.45);
+      ctx.lineWidth = 0.8 + rng();
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + randRange(rng, -len, len), y + randRange(rng, -len, len));
+      ctx.stroke();
+    });
+  }
+  mottle(ctx, S, rng, 12, ['#7d8a60', '#8b8f6e'], 0.14, 16, 50);
+  return color;
+}
+
+// ---------------------------------------------------------------------------
+// Texture bundle (built once, shared by every refuge instance)
+// ---------------------------------------------------------------------------
+
+let textureBundle = null;
+
+function getRefugeTextures() {
+  if (textureBundle) return textureBundle;
+
+  const src = {
+    thatch: paintThatch(),
+    weave: paintWeave(),
+    bamboo: paintBamboo(),
+    drift: paintDriftwood(),
+    hide: paintHide(),
+    mat: paintMat(),
+    clay: paintClay(),
+    shell: paintShell(),
+    patch: paintPatchwork(),
+    tarp: paintTarp(),
+    fern: paintFern(),
+    leaf: paintLeaf(),
+    fish: paintFish(),
+    glow: paintGlow(),
+    rope: paintRopeFallback(),
+    rock: paintRockFallback(),
+  };
+
+  const tex = (canvas, srgb = true) => {
+    const t = new THREE.CanvasTexture(canvas);
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8;
+    t.needsUpdate = true;
+    return t;
+  };
+
+  const detail = {
+    thatch: detailFrom(src.thatch, 1.28, 1.02),
+    weave: detailFrom(src.weave, 1.34, 1.0),
+    bamboo: detailFrom(src.bamboo, 1.22, 1.06),
+    drift: detailFrom(src.drift, 1.26, 1.02),
+    hide: detailFrom(src.hide, 1.16, 1.06),
+    mat: detailFrom(src.mat, 1.24, 1.02),
+    clay: detailFrom(src.clay, 1.2, 1.04),
+    shell: detailFrom(src.shell, 1.1, 1.06),
+    patch: detailFrom(src.patch, 1.16, 1.02),
+    tarp: detailFrom(src.tarp, 1.3, 1.02),
+    fish: detailFrom(src.fish, 1.18, 1.02),
+    rope: detailFrom(src.rope, 1.2, 1.02),
+    rock: detailFrom(src.rock, 1.3, 1.02),
+  };
+
+  textureBundle = {
+    thatchMap: tex(src.thatch),
+    thatchDetail: tex(detail.thatch, false),
+    weaveMap: tex(src.weave),
+    weaveDetail: tex(detail.weave, false),
+    bambooMap: tex(src.bamboo),
+    bambooDetail: tex(detail.bamboo, false),
+    driftMap: tex(src.drift),
+    driftDetail: tex(detail.drift, false),
+    hideMap: tex(src.hide),
+    hideDetail: tex(detail.hide, false),
+    matMap: tex(src.mat),
+    matDetail: tex(detail.mat, false),
+    clayMap: tex(src.clay),
+    clayDetail: tex(detail.clay, false),
+    shellMap: tex(src.shell),
+    shellDetail: tex(detail.shell, false),
+    patchMap: tex(src.patch),
+    patchDetail: tex(detail.patch, false),
+    tarpMap: tex(src.tarp),
+    tarpDetail: tex(detail.tarp, false),
+    fernMap: tex(src.fern),
+    leafMap: tex(src.leaf),
+    fishMap: tex(src.fish),
+    fishDetail: tex(detail.fish, false),
+    glowMap: tex(src.glow),
+    ropeMap: tex(src.rope),
+    ropeDetail: tex(detail.rope, false),
+    rockMap: tex(src.rock),
+    rockDetail: tex(detail.rock, false),
+  };
+  return textureBundle;
+}
+
+// ---------------------------------------------------------------------------
+// Materials
+// ---------------------------------------------------------------------------
+// Rock, moss, rope and cabin timber are borrowed from the shared set when the
+// caller passes them so the refuge belongs to the same island. Everything the
+// cabin does not own (thatch, woven palm, bamboo, hides, clay, shells) is made
+// here from the procedural tiles above.
+// ---------------------------------------------------------------------------
+
+function createRefugeMaterials(shared = {}) {
+  const T = getRefugeTextures();
+  const M = {};
+
+  M.rock =
+    shared.rock ||
+    new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      map: tiled(T.rockMap, 0.5, 0.5),
+      bumpMap: tiled(T.rockDetail, 0.5, 0.5),
+      bumpScale: 0.06,
+      color: '#b9bab0',
+      roughness: 1,
+      metalness: 0,
+      envMapIntensity: 0.6,
+    });
+  M.moss =
+    shared.moss ||
+    new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      map: tiled(T.rockMap, 2.4, 2.4),
+      bumpMap: tiled(T.rockDetail, 2.4, 2.4),
+      bumpScale: 0.03,
+      color: '#84945f',
+      roughness: 1,
+      envMapIntensity: 0.15,
+    });
+  M.rope =
+    shared.rope ||
+    new THREE.MeshStandardMaterial({
+      map: tiled(T.ropeMap, 1 / 0.42, 1 / 0.42),
+      bumpMap: tiled(T.ropeDetail, 1 / 0.42, 1 / 0.42),
+      bumpScale: 0.05,
+      color: '#b39a6d',
+      roughness: 1,
+      envMapIntensity: 0.25,
+    });
+  M.timber =
+    shared.timber ||
+    new THREE.MeshStandardMaterial({
+      map: tiled(T.driftMap, 1 / 1.6, 1 / 1.6),
+      bumpMap: tiled(T.driftDetail, 1 / 1.6, 1 / 1.6),
+      bumpScale: 0.05,
+      color: '#b39d80',
+      roughness: 1,
+      vertexColors: true,
+      envMapIntensity: 0.5,
+    });
+
+  const thatchDetail = tiled(T.thatchDetail, 1 / 1.3, 1 / 1.3, 0.05);
+  M.thatch = new THREE.MeshStandardMaterial({
+    map: tiled(T.thatchMap, 1 / 1.3, 1 / 1.3, 0.05),
+    bumpMap: thatchDetail,
+    bumpScale: 0.14,
+    roughness: 0.96,
+    color: '#9c926c',
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    envMapIntensity: 0.22,
+  });
+
+  const weaveDetail = tiled(T.weaveDetail, 1 / 0.9, 1 / 0.9);
+  M.weave = new THREE.MeshStandardMaterial({
+    map: tiled(T.weaveMap, 1 / 0.9, 1 / 0.9),
+    bumpMap: weaveDetail,
+    bumpScale: 0.065,
+    roughness: 0.96,
+    color: '#a89c74',
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    envMapIntensity: 0.22,
+  });
+
+  const bambooDetail = tiled(T.bambooDetail, 1 / 0.62, 1 / 0.62);
+  M.bamboo = new THREE.MeshStandardMaterial({
+    map: tiled(T.bambooMap, 1 / 0.62, 1 / 0.62),
+    bumpMap: bambooDetail,
+    bumpScale: 0.035,
+    roughnessMap: bambooDetail,
+    roughness: 1,
+    color: '#c9b98a',
+    vertexColors: true,
+    envMapIntensity: 0.55,
+  });
+
+  const driftDetail = tiled(T.driftDetail, 1 / 1.55, 1 / 1.55);
+  M.drift = new THREE.MeshStandardMaterial({
+    map: tiled(T.driftMap, 1 / 1.55, 1 / 1.55),
+    bumpMap: driftDetail,
+    bumpScale: 0.065,
+    roughnessMap: driftDetail,
+    roughness: 1,
+    color: '#c4b49b',
+    vertexColors: true,
+    envMapIntensity: 0.6,
+  });
+
+  const hideDetail = tiled(T.hideDetail, 1 / 1.15, 1 / 1.15);
+  M.hide = new THREE.MeshStandardMaterial({
+    map: tiled(T.hideMap, 1 / 1.15, 1 / 1.15),
+    bumpMap: hideDetail,
+    bumpScale: 0.075,
+    roughness: 1,
+    color: '#c3a582',
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    envMapIntensity: 0.12,
+  });
+
+  const matDetail = tiled(T.matDetail, 1 / 0.75, 1 / 0.75);
+  M.mat = new THREE.MeshStandardMaterial({
+    map: tiled(T.matMap, 1 / 0.75, 1 / 0.75),
+    bumpMap: matDetail,
+    bumpScale: 0.05,
+    roughness: 1,
+    color: '#c2b189',
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    envMapIntensity: 0.22,
+  });
+
+  const clayDetail = tiled(T.clayDetail, 1 / 0.5, 1 / 0.5);
+  M.clay = new THREE.MeshStandardMaterial({
+    map: tiled(T.clayMap, 1 / 0.5, 1 / 0.5),
+    bumpMap: clayDetail,
+    bumpScale: 0.025,
+    roughnessMap: clayDetail,
+    roughness: 1,
+    color: '#b78a68',
+    vertexColors: true,
+    envMapIntensity: 0.22,
+  });
+  M.clayDark = new THREE.MeshStandardMaterial({
+    map: tiled(T.clayMap, 1 / 0.5, 1 / 0.5, 0.7),
+    bumpMap: clayDetail,
+    bumpScale: 0.025,
+    roughness: 1,
+    color: '#7f5c48',
+    vertexColors: true,
+    envMapIntensity: 0.16,
+  });
+
+  const shellDetail = tiled(T.shellDetail, 1 / 0.3, 1 / 0.3);
+  M.shell = new THREE.MeshPhysicalMaterial({
+    map: tiled(T.shellMap, 1 / 0.3, 1 / 0.3),
+    bumpMap: shellDetail,
+    bumpScale: 0.012,
+    roughnessMap: shellDetail,
+    roughness: 1,
+    color: '#e8dcc2',
+    vertexColors: true,
+    clearcoat: 0.55,
+    clearcoatRoughness: 0.4,
+    iridescence: 0.45,
+    iridescenceIOR: 1.3,
+    envMapIntensity: 0.9,
+  });
+
+  const patchDetail = tiled(T.patchDetail, 1 / 0.95, 1 / 0.95);
+  M.patch = new THREE.MeshStandardMaterial({
+    map: tiled(T.patchMap, 1 / 0.95, 1 / 0.95),
+    bumpMap: patchDetail,
+    bumpScale: 0.045,
+    roughness: 1,
+    color: '#c8b696',
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    envMapIntensity: 0.18,
+  });
+
+  const tarpDetail = tiled(T.tarpDetail, 1 / 0.8, 1 / 0.8);
+  M.tarp = new THREE.MeshPhysicalMaterial({
+    map: tiled(T.tarpMap, 1 / 0.8, 1 / 0.8),
+    bumpMap: tarpDetail,
+    bumpScale: 0.055,
+    roughness: 1,
+    color: '#c0b393',
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    sheen: 0.3,
+    sheenColor: new THREE.Color('#c7b891'),
+    sheenRoughness: 0.9,
+    envMapIntensity: 0.3,
+  });
+
+  const fishDetail = tiled(T.fishDetail, 1 / 0.45, 1 / 0.45);
+  M.fish = new THREE.MeshStandardMaterial({
+    map: tiled(T.fishMap, 1 / 0.45, 1 / 0.45),
+    bumpMap: fishDetail,
+    bumpScale: 0.02,
+    roughness: 0.72,
+    color: '#c9c0a8',
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    envMapIntensity: 0.35,
+  });
+
+  M.fern = shared.fern || new THREE.MeshStandardMaterial({
+    map: T.fernMap,
+    alphaTest: 0.42,
+    side: THREE.DoubleSide,
+    roughness: 1,
+    color: '#b9c495',
+    envMapIntensity: 0.2,
+  });
+  M.leaf = shared.leaf || new THREE.MeshStandardMaterial({
+    map: T.leafMap,
+    alphaTest: 0.42,
+    side: THREE.DoubleSide,
+    roughness: 1,
+    color: '#b2be8e',
+    envMapIntensity: 0.3,
+  });
+  const vineDetail = tiled(T.bambooDetail, 1 / 0.4, 1 / 0.4);
+  M.vine = shared.vine || new THREE.MeshStandardMaterial({
+    map: tiled(T.bambooMap, 1 / 0.4, 1 / 0.4),
+    bumpMap: vineDetail,
+    bumpScale: 0.02,
+    roughness: 1,
+    color: '#77874f',
+    vertexColors: true,
+    envMapIntensity: 0.25,
+  });
+
+  // Shared card materials from the texture bundle; fall back locally when a key
+  // is absent so the boulder life still renders on older material sets.
+  M.flower = shared.flower || M.leaf;
+  M.branch = shared.branch || M.leaf;
+
+  M.ember = new THREE.MeshStandardMaterial({
+    color: '#ffa24e',
+    emissive: '#ff6a1c',
+    emissiveIntensity: 2.6,
+    roughness: 0.9,
+  });
+  M.candle = new THREE.MeshStandardMaterial({
+    color: '#e7d4a8',
+    emissive: '#ffb170',
+    emissiveIntensity: 0.32,
+    roughness: 0.8,
+  });
+  M.lanternShell = new THREE.MeshStandardMaterial({
+    map: tiled(T.tarpMap, 3.2, 3.2, 0.4),
+    color: '#d8a66d',
+    emissive: '#ff8d3c',
+    emissiveIntensity: 0.26,
+    transparent: true,
+    opacity: 0.42,
+    roughness: 0.72,
+    metalness: 0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    envMapIntensity: 0.2,
+  });
+  M.lanternGlow = new THREE.SpriteMaterial({
+    map: T.glowMap,
+    color: '#ff9c4f',
+    transparent: true,
+    opacity: 0.2,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  M.fireGlow = new THREE.SpriteMaterial({
+    map: T.glowMap,
+    color: '#ff7a35',
+    transparent: true,
+    opacity: 0.22,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  return M;
+}
+
+// ---------------------------------------------------------------------------
+// Batch helper
+// ---------------------------------------------------------------------------
+// Everything static is merged per material. The custom shelf/boulder meshes are
+// non-indexed, so normalise every geometry before merging.
+// ---------------------------------------------------------------------------
+
+class RefugeBag {
+  constructor() {
+    this.groups = new Map();
+  }
+
+  add(material, geometry) {
+    if (!geometry) return;
+    let geo = geometry;
+    // Give raw primitives their metre-scale UVs while the geometry still knows
+    // what it is (toNonIndexed drops the primitive type/parameters).
+    if (!geo.getAttribute('color')) attachColor(geo, '#ffffff', 0);
+    if (geo.index) {
+      const flat = geo.toNonIndexed();
+      geo.dispose();
+      geo = flat;
+    }
+    if (!geo.getAttribute('uv')) {
+      const pos = geo.getAttribute('position');
+      const uv = new Float32Array(pos.count * 2);
+      for (let i = 0; i < pos.count; i++) {
+        uv[i * 2] = pos.getX(i) * 0.3 + pos.getZ(i) * 0.11;
+        uv[i * 2 + 1] = pos.getY(i) * 0.3 + pos.getZ(i) * 0.17;
+      }
+      geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    }
+    if (!geo.getAttribute('normal')) geo.computeVertexNormals();
+    for (const name of Object.keys(geo.attributes)) {
+      if (name !== 'position' && name !== 'normal' && name !== 'uv' && name !== 'color') geo.deleteAttribute(name);
+    }
+    if (!this.groups.has(material)) this.groups.set(material, []);
+    this.groups.get(material).push(geo);
+  }
+
+  build(materials, parent, { cast = true, receive = true } = {}) {
+    for (const [key, list] of this.groups) {
+      const material = materials[key];
+      if (!material) {
+        list.forEach((g) => g.dispose());
+        continue;
+      }
+      const merged = mergeGeometries(list, false);
+      list.forEach((g) => g.dispose());
+      if (!merged) continue;
+      const mesh = new THREE.Mesh(merged, material);
+      mesh.castShadow = cast;
+      mesh.receiveShadow = receive;
+      mesh.name = 'refuge-' + key;
+      parent.add(mesh);
+    }
+    this.groups.clear();
+  }
+}
+
+function bagBox(bag, material, w, h, d, x, y, z, rx, ry, rz, color, variation = 0.04) {
+  bag.add(material, box(w, h, d, x, y, z, rx || 0, ry || 0, rz || 0, color || '#ffffff', variation));
+}
+
+function bagCyl(bag, material, rt, rb, h, segments, x, y, z, rx, ry, rz, color, variation = 0.04, open = false) {
+  bag.add(material, cylinder(rt, rb, h, segments, x, y, z, rx || 0, ry || 0, rz || 0, color || '#ffffff', variation, open));
+}
+
+function bagStrut(bag, material, a, b, radius, color, segments = 6, variation = 0.04) {
+  bag.add(material, strut(a, b, radius, color, segments, variation));
+}
+
+// ---------------------------------------------------------------------------
+// The giant sea boulder
+// ---------------------------------------------------------------------------
+// A hand-authored silhouette profile rather than a scaled sphere: it rises out
+// of the surf, narrows at the ledge, then leans back out over the shelter before
+// tapering to a storm-broken peak at ~18 m. The west flank is the cliff the
+// lean-to is nested against; the ledge is a natural terrace at its foot.
+// ---------------------------------------------------------------------------
+
+const BOULDER_PROFILE = [
+  // [y, centreX, centreZ, radiusX, radiusZ]
+  [-4.4, 20.55, 3.2, 5.0, 4.9],
+  [-2.6, 20.62, 3.2, 4.7, 4.6],
+  [-0.6, 20.7, 3.2, 4.3, 4.15],
+  [1.4, 20.82, 3.2, 3.85, 3.72],
+  [3.4, 20.95, 3.2, 3.25, 3.25],
+  [5.4, 21.18, 3.24, 2.65, 2.86],
+  [7.0, 21.45, 3.26, 1.75, 2.55],
+  [8.3, 21.5, 3.24, 1.55, 2.42],
+  [9.6, 21.3, 3.2, 1.75, 2.44],
+  [11.0, 21.05, 3.16, 2.05, 2.5],
+  [12.4, 20.85, 3.12, 2.2, 2.5],
+  [13.8, 20.68, 3.08, 1.95, 2.3],
+  [15.1, 20.55, 3.06, 1.55, 1.9],
+  [16.2, 20.45, 3.06, 1.2, 1.45],
+  [17.1, 20.38, 3.08, 0.9, 1.05],
+  [17.8, 20.34, 3.1, 0.55, 0.62],
+  [18.15, 20.32, 3.12, 0.26, 0.3],
+];
+
+function sampleBoulderProfile(t) {
+  const profile = BOULDER_PROFILE;
+  const n = profile.length;
+  const f = clamp(t, 0, 1) * (n - 1);
+  const i = Math.min(n - 2, Math.floor(f));
+  const u = f - i;
+  const p0 = profile[Math.max(0, i - 1)];
+  const p1 = profile[i];
+  const p2 = profile[i + 1];
+  const p3 = profile[Math.min(n - 1, i + 2)];
+  const cr = (a, b, c, d) => {
+    const u2 = u * u;
+    const u3 = u2 * u;
+    return 0.5 * (2 * b + (-a + c) * u + (2 * a - 5 * b + 4 * c - d) * u2 + (-a + 3 * b - 3 * c + d) * u3);
+  };
+  return {
+    y: lerp(p1[0], p2[0], u),
+    cx: cr(p0[1], p1[1], p2[1], p3[1]),
+    cz: cr(p0[2], p1[2], p2[2], p3[2]),
+    rx: Math.max(0.04, cr(p0[3], p1[3], p2[3], p3[3])),
+    rz: Math.max(0.04, cr(p0[4], p1[4], p2[4], p3[4])),
+  };
+}
+
+function buildBoulder(bag) {
+  const segs = 64;
+  const levels = 38;
+  const positions = [];
+  const uvs = [];
+  const colors = [];
+  const rings = [];
+
+  for (let i = 0; i <= levels; i++) {
+    const t = i / levels;
+    const prof = sampleBoulderProfile(t);
+    const ring = [];
+    for (let j = 0; j < segs; j++) {
+      const a = (j / segs) * TAU;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const n =
+        (fbm2(ca * 2.1 + t * 3.7 + 4.3, sa * 2.1 - t * 2.9 - 2.1, 3) - 0.5) * 0.4 +
+        Math.sin(a * 3 + t * 3.1 + 0.4) * 0.05 +
+        Math.sin(a * 8 - t * 2.4) * 0.02 +
+        Math.sin(a * 12 + t * 5.2) * 0.009;
+      // Broken horizontal shelves, smoothed so they read as ledges not spikes.
+      const shelf = Math.max(0, Math.sin(a * 4 + t * 9.2) - 0.9) * 0.42;
+      const rx = prof.rx * (1 + n + shelf);
+      const rz = prof.rz * (1 + n * 0.84 + shelf * 0.55);
+      const x = prof.cx + ca * rx + Math.sin(t * 3.1) * 0.2;
+      const z = prof.cz + sa * rz + Math.cos(t * 2.2 + 1.4) * 0.14;
+      positions.push(x, prof.y, z);
+      // Cylindrical-ish UV so the rock texture does not smear down the face.
+      uvs.push((j / segs) * TAU * 0.95, prof.y * 0.22);
+      const n2 = fbm2(x * 0.4 + 7.1, z * 0.4 + prof.y * 0.16, 3);
+      const strata = Math.sin(prof.y * 1.7 + n2 * 3.2) * 0.5 + 0.5;
+      _c.setRGB(0.3, 0.312, 0.296);
+      _c.lerp(new THREE.Color('#63645a'), clamp((prof.y - 5) / 13, 0, 1) * 0.3 + n2 * 0.18);
+      _c.lerp(new THREE.Color('#182226'), clamp((2.6 - prof.y) / 4.2, 0, 1) * 0.66);
+      _c.lerp(new THREE.Color('#807d70'), clamp((prof.y - 14) / 4, 0, 1) * 0.25);
+      const mossMask = clamp((n2 - 0.42) * 2.4, 0, 1) * clamp((prof.y - 7.2) / 4.5, 0, 1);
+      _c.lerp(new THREE.Color('#43592b'), mossMask * 0.66);
+      const streak = clamp((Math.sin(a * 9 + 1.3) * 0.5 + 0.5) * (n2 * 0.7 + 0.3), 0, 1);
+      _c.multiplyScalar(0.9 + streak * 0.16 - strata * 0.04);
+      colors.push(_c.r, _c.g, _c.b);
+      ring.push(positions.length / 3 - 1);
+    }
+    rings.push(ring);
+  }
+
+  const topProfile = sampleBoulderProfile(1);
+  const topIdx = positions.length / 3;
+  positions.push(topProfile.cx + 0.1, topProfile.y + 0.24, topProfile.cz);
+  uvs.push((topProfile.cx + topProfile.cz) * 0.13, (topProfile.y + topProfile.cz) * 0.13);
+  colors.push(0.42, 0.43, 0.39);
+  const botProfile = sampleBoulderProfile(0);
+  const botIdx = positions.length / 3;
+  positions.push(botProfile.cx, botProfile.y - 0.9, botProfile.cz);
+  uvs.push((botProfile.cx + botProfile.cz) * 0.13, (botProfile.y + botProfile.cz) * 0.13);
+  colors.push(0.08, 0.1, 0.11);
+
+  const indices = [];
+  const levelY = [];
+  for (let i = 0; i <= levels; i++) levelY.push(sampleBoulderProfile(i / levels).y);
+  for (let i = 0; i < levels; i++) {
+    const yMid = (levelY[i] + levelY[i + 1]) * 0.5;
+    for (let j = 0; j < segs; j++) {
+      // Cut a doorway into the south-west flank for the cave chamber.
+      const aMid = ((j + 0.5) / segs) * TAU;
+      if (aMid > 0.9 && aMid < 1.75 && yMid > 9.12 && yMid < 12.02) continue;
+      const j1 = (j + 1) % segs;
+      const a0 = rings[i][j];
+      const a1 = rings[i][j1];
+      const b0 = rings[i + 1][j];
+      const b1 = rings[i + 1][j1];
+      indices.push(a0, b0, a1, a1, b0, b1);
+    }
+  }
+  const topRing = rings[levels];
+  for (let j = 0; j < segs; j++) indices.push(topIdx, topRing[(j + 1) % segs], topRing[j]);
+  const bottomRing = rings[0];
+  for (let j = 0; j < segs; j++) indices.push(botIdx, bottomRing[j], bottomRing[(j + 1) % segs]);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  bag.add('rock', geo);
+}
+
+/** Broken shoulders and buttresses that carry the shelf and meet the sea. */
+function buildBoulderShoulders(bag) {
+  // Buttress under the western lip of the ledge: the shelf is not floating.
+  bag.add(
+    'rock',
+    stoneBlob({ detail: 3, sx: 2.2, sy: 3.0, sz: 2.5, seed: 41.7, jag: 1.9, x: 16.1, y: 2.8, z: 3.5, ry: 0.5, color: '#4c4c45', moss: 0.35, wet: 0.5 })
+  );
+  bag.add(
+    'rock',
+    stoneBlob({ detail: 3, sx: 1.6, sy: 3.0, sz: 1.5, seed: 8.3, jag: 2.2, x: 16.8, y: 2.5, z: 5.9, ry: 1.2, color: '#474740', moss: 0.25, wet: 0.55 })
+  );
+  bag.add(
+    'rock',
+    stoneBlob({ detail: 3, sx: 1.35, sy: 2.7, sz: 1.25, seed: 57.1, jag: 2.0, x: 16.1, y: 2.1, z: 0.8, ry: 2.3, color: '#45453e', moss: 0.2, wet: 0.5 })
+  );
+  // Sea-level stacks around the giant's foot, roaring white water between them.
+  bag.add(
+    'rock',
+    stoneBlob({ detail: 3, sx: 2.6, sy: 2.5, sz: 2.3, seed: 12.9, jag: 2.4, x: 25.0, y: 0.35, z: 4.6, ry: 0.8, color: '#3f4039', moss: 0.1, wet: 0.75 })
+  );
+  bag.add(
+    'rock',
+    stoneBlob({ detail: 3, sx: 1.9, sy: 1.9, sz: 2.2, seed: 30.5, jag: 2.6, x: 23.6, y: 0.1, z: 0.2, ry: 1.6, color: '#3b3c36', moss: 0, wet: 0.8 })
+  );
+  bag.add(
+    'rock',
+    stoneBlob({ detail: 3, sx: 1.6, sy: 2.6, sz: 1.5, seed: 22.4, jag: 2.2, x: 18.0, y: 0.15, z: 8.0, ry: 2.6, color: '#3d3e37', moss: 0.15, wet: 0.8 })
+  );
+  bag.add(
+    'rock',
+    stoneBlob({ detail: 2, sx: 1.2, sy: 1.3, sz: 1.3, seed: 5.5, jag: 2.4, x: 14.6, y: -0.15, z: 7.7, ry: 0.3, color: '#393a34', moss: 0, wet: 0.85 })
+  );
+  // A broken spur on the north face, high enough to frame the peak.
+  bag.add(
+    'rock',
+    stoneBlob({ detail: 2, sx: 1.5, sy: 2.9, sz: 1.3, seed: 44.2, jag: 2.1, x: 23.6, y: 9.4, z: 0.9, ry: 0.7, rz: 0.24, color: '#4f5047', moss: 0.45 })
+  );
+  bag.add(
+    'rock',
+    stoneBlob({ detail: 2, sx: 1.1, sy: 2.2, sz: 1.0, seed: 64.8, jag: 2.3, x: 22.8, y: 13.2, z: 5.4, ry: 1.9, rz: -0.18, color: '#55554b', moss: 0.35 })
+  );
+}
+
+/** A point on the boulder face at profile parameter t and compass angle a. */
+function boulderSurfacePoint(t, a, out = 0.02) {
+  const prof = sampleBoulderProfile(t);
+  return new THREE.Vector3(
+    prof.cx + Math.cos(a) * (prof.rx + out) + Math.sin(t * 3.1) * 0.2,
+    prof.y,
+    prof.cz + Math.sin(a) * (prof.rz + out * 0.5) + Math.cos(t * 2.2 + 1.4) * 0.14
+  );
+}
+
+/** Mossy ledges and weathered shelves on the great boulder's faces. */
+function buildBoulderDressing(bag) {
+  const rng = rngFor(0x71d3);
+  // Flat, irregular moss / lichen crusts that follow the rock — no raised pads.
+  const crusts = [
+    [0.62, Math.PI * 1.12, 0.44, 'moss', ['#39452a', '#57663e', '#6c7c50']],
+    [0.69, Math.PI * 0.92, 0.5, 'moss', ['#384429', '#55643d', '#6a7a4e']],
+    [0.76, Math.PI * 1.05, 0.36, 'rock', ['#575b4d', '#6c705f', '#7e8271']],
+    [0.84, Math.PI * 0.96, 0.3, 'moss', ['#3a462b', '#58673e', '#6d7d50']],
+    [0.72, Math.PI * 1.22, 0.32, 'moss', ['#39452a', '#57663e', '#6c7c50']],
+    [0.66, Math.PI * 0.84, 0.28, 'rock', ['#545848', '#696d5c', '#7b7f6e']],
+    [0.8, 0.22, 0.4, 'rock', ['#575b4d', '#6c705f', '#7e8271']],
+    [0.7, -0.52, 0.34, 'moss', ['#39452a', '#57663e', '#6c7c50']],
+    [0.9, Math.PI * 1.02, 0.26, 'moss', ['#3b472c', '#596840', '#6e7e51']],
+  ];
+  for (let i = 0; i < crusts.length; i++) {
+    const [t, a, size, mat, colors] = crusts[i];
+    addLichenPatch(bag, t, a, size, 900 + i * 7.7, mat, colors);
+    // Companion patch so each colony is irregular rather than one clean blob.
+    if (i % 2 === 0) {
+      addLichenPatch(bag, t - 0.02, a + 0.12, size * (0.35 + rng() * 0.25), 940 + i * 3.1, mat, colors);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The natural shelf / walkable ledge
+// ---------------------------------------------------------------------------
+// A rough stone terrace cut into the boulder's western flank. The top is
+// deliberately near-flat (it is walked on) while the silhouette, rim and
+// underside stay irregular. Top surface is a polar grid so the outline can be
+// ragged without straight texture seams.
+// ---------------------------------------------------------------------------
+
+function buildLedge(bag) {
+  const segs = 60;
+  const radialRings = 12;
+  const positions = [];
+  const uvs = [];
+  const colors = [];
+
+  // Most of the shelf is walked on, so the top stays within a few centimetres
+  // of 7.75; only the last 14 % of the radius droops into the rim.
+  const rimHeight = (a, t, n) => {
+    if (t < 0.86) return LEDGE_Y + (n - 0.5) * 0.06 + Math.sin(a * 6 + 1.2) * 0.014;
+    const edge = (t - 0.86) / 0.14;
+    return LEDGE_Y + (n - 0.5) * 0.08 - edge * edge * 0.17;
+  };
+
+  const ledgePoint = (a, t) => {
+    const n = fbm2(Math.cos(a) * 2.1 + 3.3, Math.sin(a) * 2.1 - 1.7, 3);
+    const ragged =
+      1 +
+      (n - 0.5) * 0.3 +
+      Math.sin(a * 5 + 0.9) * 0.035 +
+      Math.sin(a * 9 - 1.3) * 0.02 +
+      Math.sin(a * 13 + 0.2) * 0.012;
+    const rr = t * ragged;
+    const x = LEDGE.cx + Math.cos(a) * LEDGE.rx * rr;
+    const z = LEDGE.cz + Math.sin(a) * LEDGE.rz * rr;
+    const y = rimHeight(a, t, n);
+    return new THREE.Vector3(x, y, z);
+  };
+
+  const pushVertex = (p, colorArr) => {
+    positions.push(p.x, p.y, p.z);
+    uvs.push(p.x * 0.16 + p.z * 0.05, p.z * 0.16 - p.y * 0.02);
+    colors.push(colorArr[0], colorArr[1], colorArr[2]);
+    return positions.length / 3 - 1;
+  };
+
+  const topColor = (p) => {
+    const n = fbm2(p.x * 0.55 + 2.2, p.z * 0.55 - 5.1, 3);
+    const rad = Math.hypot((p.x - LEDGE.cx) / LEDGE.rx, (p.z - LEDGE.cz) / LEDGE.rz);
+    const wetRim = clamp((rad - 0.76) * 3.0, 0, 1);
+    _c.setRGB(0.38, 0.385, 0.36);
+    _c.lerp(new THREE.Color('#6f7063'), n * 0.24 + 0.05);
+    _c.lerp(new THREE.Color('#3f463d'), wetRim * 0.55);
+    _c.lerp(new THREE.Color('#2a3233'), wetRim * 0.3);
+    const moss = clamp((n - 0.4) * 2.4, 0, 1) * (wetRim * 0.7 + 0.22);
+    _c.lerp(new THREE.Color('#4c6330'), moss * 0.6);
+    _c.multiplyScalar(0.9 + hash(p.x * 3.1 + p.z * 7.7) * 0.2);
+    return [_c.r, _c.g, _c.b];
+  };
+
+  const underColor = (p) => {
+    _c.setRGB(0.2, 0.21, 0.205);
+    _c.lerp(new THREE.Color('#0e1416'), clamp((LEDGE_Y - p.y) / 1.8, 0, 1) * 0.75);
+    return [_c.r, _c.g, _c.b];
+  };
+
+  const centre = new THREE.Vector3(LEDGE.cx, LEDGE_Y + 0.02, LEDGE.cz);
+  const centreIdx = pushVertex(centre, topColor(centre));
+  const topRings = [];
+  for (let r = 1; r <= radialRings; r++) {
+    const ring = [];
+    for (let j = 0; j < segs; j++) {
+      const a = (j / segs) * TAU;
+      const p = ledgePoint(a, r / radialRings);
+      ring.push(pushVertex(p, topColor(p)));
+    }
+    topRings.push(ring);
+  }
+
+  const indices = [];
+  const firstRing = topRings[0];
+  for (let j = 0; j < segs; j++) indices.push(centreIdx, firstRing[(j + 1) % segs], firstRing[j]);
+  for (let r = 1; r < radialRings; r++) {
+    const inner = topRings[r - 1];
+    const outer = topRings[r];
+    for (let j = 0; j < segs; j++) {
+      const j1 = (j + 1) % segs;
+      const a = inner[j];
+      const b = outer[j];
+      const c = outer[j1];
+      const d = inner[j1];
+      indices.push(a, d, b, d, c, b);
+    }
+  }
+
+  // Rim skirt and dark underside so the shelf reads as a rock slab, not a float.
+  const rimPts = [];
+  for (let j = 0; j < segs; j++) rimPts.push(ledgePoint((j / segs) * TAU, 1));
+  const rimIdx = topRings[radialRings - 1];
+  const lowerIdx = [];
+  const innerIdx = [];
+  for (let j = 0; j < segs; j++) {
+    const p = rimPts[j];
+    const dx = p.x - LEDGE.cx;
+    const dz = p.z - LEDGE.cz;
+    const low = new THREE.Vector3(
+      LEDGE.cx + dx * 0.93 + (hash(p.x) - 0.5) * 0.2,
+      LEDGE_Y - 1.0 - fbm2(p.x * 0.5, p.z * 0.5, 2) * 0.45,
+      LEDGE.cz + dz * 0.93 + (hash(p.z) - 0.5) * 0.2
+    );
+    lowerIdx.push(pushVertex(low, underColor(low)));
+    const inn = new THREE.Vector3(LEDGE.cx + dx * 0.52, LEDGE_Y - 1.9 - hash(j * 3.7) * 0.3, LEDGE.cz + dz * 0.52);
+    innerIdx.push(pushVertex(inn, underColor(inn)));
+  }
+  for (let j = 0; j < segs; j++) {
+    const j1 = (j + 1) % segs;
+    const r0 = rimIdx[j];
+    const r1 = rimIdx[j1];
+    const l0 = lowerIdx[j];
+    const l1 = lowerIdx[j1];
+    const m0 = innerIdx[j];
+    const m1 = innerIdx[j1];
+    indices.push(r0, r1, l0, r1, l1, l0);
+    indices.push(l0, m0, l1, l1, m0, m1);
+  }
+  const bottomCentre = new THREE.Vector3(LEDGE.cx + 1.1, LEDGE_Y - 2.4, LEDGE.cz);
+  const bottomIdx = pushVertex(bottomCentre, underColor(bottomCentre));
+  for (let j = 0; j < segs; j++) indices.push(bottomIdx, innerIdx[j], innerIdx[(j + 1) % segs]);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  bag.add('rock', geo);
+
+  // Broken rock teeth hanging under the rim so the shelf reads as a weathered
+  // slab rather than a wing. Mostly on the seaward (west/south) arc.
+  const toothRng = rngFor(0x3c61);
+  for (let i = 0; i < 9; i++) {
+    const a = randRange(toothRng, 1.85, 4.45);
+    const p = ledgePoint(a, 0.93);
+    bag.add(
+      'rock',
+      stoneBlob({
+        detail: 2,
+        sx: randRange(toothRng, 0.18, 0.42),
+        sy: randRange(toothRng, 0.45, 1.25),
+        sz: randRange(toothRng, 0.18, 0.4),
+        seed: 1010 + i * 6.1,
+        jag: 2.3,
+        x: p.x - Math.cos(a) * 0.12,
+        y: LEDGE_Y - 0.3 - randRange(toothRng, 0.15, 0.95),
+        z: p.z - Math.sin(a) * 0.12,
+        ry: toothRng() * TAU,
+        rz: (toothRng() - 0.5) * 0.4,
+        color: '#4b4c44',
+        moss: 0.15,
+        wet: 0.3,
+      })
+    );
+  }
+  // A couple of broken slabs on the underside.
+  for (let i = 0; i < 4; i++) {
+    const a = randRange(toothRng, 2.1, 4.1);
+    const p = ledgePoint(a, 0.78);
+    bag.add(
+      'rock',
+      stoneBlob({
+        detail: 1,
+        sx: randRange(toothRng, 0.3, 0.6),
+        sy: randRange(toothRng, 0.12, 0.24),
+        sz: randRange(toothRng, 0.28, 0.5),
+        seed: 1060 + i * 4.4,
+        jag: 2.0,
+        x: p.x,
+        y: LEDGE_Y - randRange(toothRng, 0.55, 1.15),
+        z: p.z,
+        ry: toothRng() * TAU,
+        rz: (toothRng() - 0.5) * 0.5,
+        color: '#44453e',
+        wet: 0.4,
+      })
+    );
+  }
+
+  // Cracks and slabs on the surface: dark seams plus a few raised stone plates.
+  const crackRng = rngFor(0x2b91);
+  for (let i = 0; i < 12; i++) {
+    const a = crackRng() * TAU;
+    const t = randRange(crackRng, 0.25, 0.9);
+    const x = LEDGE.cx + Math.cos(a) * LEDGE.rx * t;
+    const z = LEDGE.cz + Math.sin(a) * LEDGE.rz * t;
+    const len = randRange(crackRng, 0.5, 1.6);
+    const ang = crackRng() * TAU;
+    bag.add(
+      'rock',
+      box(len, 0.012, 0.035, x, LEDGE_Y + 0.026, z, 0, ang, 0, '#262b26', 0.03)
+    );
+  }
+  const plateRng = rngFor(0x6d27);
+  for (let i = 0; i < 9; i++) {
+    const a = plateRng() * TAU;
+    const t = randRange(plateRng, 0.3, 0.82);
+    bag.add(
+      'rock',
+      stoneBlob({
+        detail: 1,
+        sx: randRange(plateRng, 0.28, 0.7),
+        sy: randRange(plateRng, 0.02, 0.045),
+        sz: randRange(plateRng, 0.22, 0.55),
+        seed: 3.1 + i * 9.7,
+        jag: 1.8,
+        x: LEDGE.cx + Math.cos(a) * LEDGE.rx * t,
+        y: LEDGE_Y + 0.01,
+        z: LEDGE.cz + Math.sin(a) * LEDGE.rz * t,
+        ry: plateRng() * TAU,
+        color: '#5d5d52',
+        moss: 0.25,
+      })
+    );
+  }
+  // Moss rugs along the rim and under the lee of the boulder.
+  const mossRng = rngFor(0x5c0d);
+  const mossSpots = [
+    [15.4, 1.0, 0.5, 0.34],
+    [15.7, 5.7, 0.62, 0.32],
+    [17.6, 6.0, 0.5, 0.26],
+    [20.0, 5.8, 0.6, 0.3],
+    [20.3, 0.7, 0.55, 0.3],
+    [16.4, 0.35, 0.45, 0.2],
+  ];
+  for (let i = 0; i < mossSpots.length; i++) {
+    const [x, z, rx, rz] = mossSpots[i];
+    bag.add(
+      'moss',
+      stoneBlob({
+        detail: 1,
+        sx: rx,
+        sy: 0.035,
+        sz: rz,
+        seed: 7.7 + i * 3.3,
+        jag: 2.2,
+        x,
+        y: LEDGE_Y + 0.012,
+        z,
+        ry: mossRng() * TAU,
+        color: '#5f7043',
+        moss: 0.9,
+      })
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Generic helpers for hand-built cloth / leaf / rock surfaces
+// ---------------------------------------------------------------------------
+
+/** Add a parametric quad grid (smooth-shaded, indexed) to a batch. */
+/** Add a parametric quad grid. `flip` reverses the winding (for inside faces). */
+function addQuadGrid(bag, material, nx, ny, pointFn, uvFn, colorFn, flip = false) {
+  const stride = nx + 1;
+  const positions = [];
+  const uvs = [];
+  const colors = [];
+  for (let j = 0; j <= ny; j++) {
+    for (let i = 0; i <= nx; i++) {
+      const p = pointFn(i, j);
+      positions.push(p.x, p.y, p.z);
+      const t = uvFn(i, j);
+      uvs.push(t[0], t[1]);
+      if (colorFn) {
+        const c = colorFn(i, j);
+        colors.push(c[0], c[1], c[2]);
+      }
+    }
+  }
+  const indices = [];
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      const a = j * stride + i;
+      const b = a + 1;
+      const c = a + stride;
+      const d = c + 1;
+      if (flip) indices.push(a, b, c, b, d, c);
+      else indices.push(a, c, b, b, c, d);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  if (colorFn) geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  bag.add(material, geo);
+  return geo;
+}
+
+function tint(hex, mul = 1) {
+  _c.set(hex);
+  if (mul !== 1) _c.multiplyScalar(mul);
+  return [_c.r, _c.g, _c.b];
+}
+
+function colorFnFrom(hexes, rng, jitter = 0.12) {
+  return () => {
+    const base = tint(hexes[(rng() * hexes.length) | 0]);
+    const k = 1 + (rng() * 2 - 1) * jitter;
+    return [base[0] * k, base[1] * k, base[2] * k];
+  };
+}
+
+/** A tube following a curve with a ragged, natural radius. */
+function vineTube(points, radius = 0.02, segments = 16, radialSegments = 5) {
+  const curve = new THREE.CatmullRomCurve3(points);
+  const geo = new THREE.TubeGeometry(curve, segments, radius, radialSegments, false);
+  attachColor(geo, '#4c5a35', 0.06);
+  return geo;
+}
+
+// ---------------------------------------------------------------------------
+// The ledge floor: split bamboo deck over the raw rock
+// ---------------------------------------------------------------------------
+
+function buildShelterFloor(bag) {
+  const floorY = SHELTER.floorY;
+  const rng = rngFor(0x4d19);
+
+  // Joists across the slope of the shelf.
+  for (const z of [0.7, 2.1, 3.5, 4.9, 5.65]) {
+    bagStrut(bag, 'timber', new THREE.Vector3(16.12, floorY - 0.1, z), new THREE.Vector3(20.16, floorY - 0.13, z), 0.065, '#8c7a5e', 6, 0.06);
+  }
+  // Edge logs.
+  bagStrut(bag, 'timber', new THREE.Vector3(16.2, floorY - 0.02, 0.42), new THREE.Vector3(16.2, floorY - 0.02, 5.72), 0.115, '#8a795d', 7, 0.05);
+  bagStrut(bag, 'timber', new THREE.Vector3(20.02, floorY - 0.03, 0.38), new THREE.Vector3(20.02, floorY - 0.03, 5.76), 0.1, '#7d6e54', 7, 0.05);
+
+  // Split bamboo / driftwood floor poles laid along z. Each pole is a little
+  // different: radius, height and wobble all vary.
+  const poles = 15;
+  for (let i = 0; i < poles; i++) {
+    const t = i / (poles - 1);
+    const x = 16.3 + t * 3.62 + (rng() - 0.5) * 0.035;
+    const y = floorY + (rng() - 0.5) * 0.024;
+    const len = 5.3 + (rng() - 0.5) * 0.16;
+    const zc = 3.12 + (rng() - 0.5) * 0.04;
+    const r = 0.062 + rng() * 0.028;
+    const mat = i % 4 === 0 ? 'timber' : 'bamboo';
+    bagCyl(bag, mat, r, r * (0.94 + rng() * 0.1), len, 6, x, y, zc, Math.PI / 2, 0, (rng() - 0.5) * 0.02, i % 3 ? '#b9a374' : '#9a8463', 0.06, false);
+  }
+  // Cross-ties holding the poles together.
+  for (const z of [1.1, 3.3, 4.6, 5.55]) {
+    bagCyl(bag, 'bamboo', 0.03, 0.03, 3.9, 5, 18.16, floorY + 0.09, z, 0, 0, Math.PI / 2 + (rng() - 0.5) * 0.03, '#a38f66', 0.05, true);
+    for (let k = 0; k < 4; k++) {
+      const tor = new THREE.TorusGeometry(0.045, 0.011, 4, 8);
+      attachColor(tor, '#8a734c', 0.04);
+      tor.rotateX(Math.PI / 2);
+      tor.translate(16.6 + k * 1.0, floorY + 0.1, z);
+      bag.add('rope', tor);
+    }
+  }
+
+  // Loose end poles poking out over the ledge, a hand-made detail.
+  for (let i = 0; i < 5; i++) {
+    const z = randRange(rng, 0.6, 5.0);
+    bagStrut(
+      bag,
+      'bamboo',
+      new THREE.Vector3(20.0, floorY + 0.02, z),
+      new THREE.Vector3(20.0 + randRange(rng, 0.25, 0.55), floorY - 0.05 - rng() * 0.12, z + randRange(rng, -0.18, 0.18)),
+      0.055,
+      '#a79066',
+      5,
+      0.06
+    );
+  }
+
+  // Woven mats: one under the bed, one under the table, a small one at the fire.
+  const matSpots = [
+    [19.18, 1.42, 1.35, 1.9, 0.02],
+    [17.35, 3.15, 1.55, 1.15, -0.05],
+    [18.2, 4.55, 1.05, 0.95, 0.04],
+  ];
+  for (let s = 0; s < matSpots.length; s++) {
+    const [mx, mz, rx, rz, rot] = matSpots[s];
+    addQuadGrid(
+      bag,
+      'mat',
+      6,
+      6,
+      (i, j) => {
+        const u = i / 6 - 0.5;
+        const v = j / 6 - 0.5;
+        const ca = Math.cos(rot + s * 0.4);
+        const sa = Math.sin(rot + s * 0.4);
+        const x = mx + u * rx * 2 * ca - v * rz * 2 * sa;
+        const z = mz + u * rx * 2 * sa + v * rz * 2 * ca;
+        const edge = Math.max(Math.abs(u), Math.abs(v)) * 2;
+        const lift = 0.012 + Math.sin(u * 14 + s) * 0.004 - Math.max(0, edge - 0.85) * 0.05;
+        return new THREE.Vector3(x, LEDGE_Y + lift, z);
+      },
+      (i, j) => [(i / 6) * rx * 2, (j / 6) * rz * 2],
+      colorFnFrom(['#b5a273', '#a4915f', '#c0ad7c'], rng, 0.1)
+    );
+  }
+
+  // Hide rug in front of the bed, half over the woven mat.
+  addQuadGrid(
+    bag,
+    'hide',
+    7,
+    7,
+    (i, j) => {
+      const u = i / 7 - 0.5;
+      const v = j / 7 - 0.5;
+      const edge = Math.max(Math.abs(u), Math.abs(v));
+      const x = 18.0 + u * 1.5;
+      const z = 2.1 + v * 1.25;
+      const y = LEDGE_Y + 0.02 + Math.sin(u * 9 + v * 4) * 0.012 - Math.max(0, edge - 0.82) * 0.06;
+      return new THREE.Vector3(x, y, z);
+    },
+    (i, j) => [(i / 7) * 1.5, (j / 7) * 1.25],
+    colorFnFrom(['#8b6647', '#74543a'], rng, 0.08)
+  );
+
+  // Stepping stones from the bridge landing into the shelter.
+  const pathRng = rngFor(0x9b3d);
+  const path = [
+    [15.35, 3.05, 0.42],
+    [15.82, 2.78, 0.36],
+    [16.24, 3.12, 0.4],
+    [15.95, 3.62, 0.3],
+  ];
+  for (let i = 0; i < path.length; i++) {
+    const [x, z, r] = path[i];
+    bag.add(
+      'rock',
+      stoneBlob({ detail: 1, sx: r, sy: 0.035, sz: r * 0.82, seed: 11.2 + i * 7.7, jag: 1.7, x, y: LEDGE_Y + 0.02, z, ry: pathRng() * TAU, color: '#67675c', moss: 0.2 })
+    );
+  }
+
+  // A bucket-sized hollow carved into the rock near the fire, catching drips.
+  bag.add('rock', stoneBlob({ detail: 1, sx: 0.3, sy: 0.08, sz: 0.3, seed: 31.7, jag: 1.2, x: 17.15, y: LEDGE_Y + 0.02, z: 4.95, color: '#4a4f47', wet: 0.6 }));
+}
+
+// ---------------------------------------------------------------------------
+// Shelter frame: driftwood posts, bamboo beams, rafters and rope lashings
+// ---------------------------------------------------------------------------
+
+function buildShelterFrame(bag) {
+  const floorY = SHELTER.floorY;
+  const posts = [];
+
+  const postRng = rngFor(0x7a15);
+  const makePost = (x, z, topY, radius, leanX, leanZ) => {
+    const base = new THREE.Vector3(x + leanX * 0.12, floorY - 0.02, z + leanZ * 0.12);
+    const mid = new THREE.Vector3(x + leanX * 0.55, floorY + (topY - floorY) * 0.52, z + leanZ * 0.55);
+    const top = new THREE.Vector3(x, topY, z);
+    bagStrut(bag, 'drift', base, mid, radius * 1.08, '#a58e6c', 7, 0.06);
+    bagStrut(bag, 'drift', mid, top, radius * 0.92, '#a58e6c', 7, 0.06);
+    // knots and stubs of broken branches
+    const knot = new THREE.IcosahedronGeometry(radius * 1.5, 0);
+    attachColor(knot, '#8a7458', 0.05);
+    knot.translate(x + leanX * 0.4, floorY + (topY - floorY) * (0.3 + postRng() * 0.5), z + leanZ * 0.4);
+    bag.add('drift', knot);
+    if (postRng() < 0.7) {
+      const stubA = new THREE.Vector3(x + leanX * 0.5, floorY + (topY - floorY) * 0.4, z + leanZ * 0.5);
+      bagStrut(bag, 'drift', stubA, stubA.clone().add(new THREE.Vector3(randRange(postRng, -0.3, 0.3), 0.22, randRange(postRng, -0.3, 0.3))), radius * 0.45, '#8f795a', 5, 0.06);
+    }
+    posts.push({ x, z, topY });
+    // rope lashing at the head
+    for (let i = 0; i < 3; i++) {
+      const t = new THREE.TorusGeometry(radius * 1.5, 0.013, 4, 10);
+      attachColor(t, '#8e774f', 0.05);
+      t.rotateX(Math.PI / 2);
+      t.translate(x, topY - 0.06 - i * 0.045, z);
+      bag.add('rope', t);
+    }
+  };
+
+  // West eave posts (low side).
+  makePost(SHELTER.westPosts[0][0], SHELTER.westPosts[0][1], den(SHELTER.westPosts[0][0]) - 0.02, 0.075, -0.05, -0.03);
+  makePost(SHELTER.westPosts[1][0], SHELTER.westPosts[1][1], den(SHELTER.westPosts[1][0]) - 0.02, 0.078, -0.05, 0.04);
+  // Mid posts (taller, they carry the thicker rafters).
+  makePost(SHELTER.midPosts[0][0], SHELTER.midPosts[0][1], den(SHELTER.midPosts[0][0]) - 0.02, 0.072, 0.02, -0.03);
+  makePost(SHELTER.midPosts[1][0], SHELTER.midPosts[1][1], den(SHELTER.midPosts[1][0]) - 0.02, 0.075, 0.02, 0.03);
+  // East post wedged against the boulder.
+  makePost(SHELTER.eastPost[0], SHELTER.eastPost[1], den(SHELTER.eastPost[0]) - 0.02, 0.068, 0.03, -0.02);
+
+  // Eave beam and the high wall beam along z.
+  bagStrut(bag, 'bamboo', new THREE.Vector3(16.3, den(16.3) - 0.08, 0.32), new THREE.Vector3(16.3, den(16.3) - 0.08, 5.34), 0.052, '#b6a074', 7, 0.05);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(18.42, den(18.42) - 0.09, 0.28), new THREE.Vector3(18.42, den(18.42) - 0.09, 5.3), 0.058, '#b29c70', 7, 0.05);
+  bagStrut(bag, 'drift', new THREE.Vector3(20.04, den(20.04) - 0.12, 0.24), new THREE.Vector3(20.04, den(20.04) - 0.12, 5.26), 0.075, '#967f60', 7, 0.05);
+
+  // Rafters running down the slope.
+  const rafterZ = [0.42, 1.12, 1.82, 2.5, 3.2, 3.9, 4.6, 5.16];
+  for (let i = 0; i < rafterZ.length; i++) {
+    const z = rafterZ[i];
+    const braceZ = z > 4.5;
+    const a = new THREE.Vector3(16.28, den(16.28) - 0.055, z);
+    const bx = braceZ ? 19.95 : 20.24;
+    const b = new THREE.Vector3(bx, den(bx) - 0.055, z);
+    const r = 0.045 + (i % 3) * 0.008;
+    bagStrut(bag, 'bamboo', a, b, r, i % 2 ? '#b7a273' : '#a89165', 6, 0.06);
+    // lashings where the rafter crosses the eave and high beams
+    for (const px of [16.3, 18.42]) {
+      const t = (px - a.x) / (b.x - a.x);
+      const px3 = a.x + (b.x - a.x) * t;
+      const py = a.y + (b.y - a.y) * t;
+      const tor = new THREE.TorusGeometry(r + 0.038, 0.011, 4, 9);
+      attachColor(tor, '#8b744d', 0.05);
+      tor.rotateX(Math.PI / 2);
+      tor.translate(px3, py, z);
+      bag.add('rope', tor);
+    }
+  }
+
+  // Purlins crossing the rafters (also visible from inside).
+  for (const x of [16.45, 17.25, 18.05, 18.85, 19.65]) {
+    bagStrut(
+      bag,
+      'bamboo',
+      new THREE.Vector3(x, den(x) - 0.12, 0.3),
+      new THREE.Vector3(x, den(x) - 0.12, 5.32),
+      0.032,
+      '#ab9469',
+      5,
+      0.06,
+      true
+    );
+  }
+
+  // Diagonal wind brace from the low post up to the boulder.
+  bagStrut(bag, 'drift', new THREE.Vector3(16.42, SHELTER.floorY + 1.05, 4.95), new THREE.Vector3(18.6, den(18.6) - 0.2, 4.9), 0.045, '#8b775b', 6, 0.05);
+  bagStrut(bag, 'drift', new THREE.Vector3(16.4, SHELTER.floorY + 1.1, 0.58), new THREE.Vector3(18.55, den(18.55) - 0.22, 0.4), 0.042, '#8b775b', 6, 0.05);
+
+  // Rope wraps at the top corners of the frame.
+  for (const p of posts) {
+    const q = new THREE.Vector3(p.x, p.topY - 0.12, p.z);
+    for (let i = 0; i < 2; i++) {
+      const tor = new THREE.TorusGeometry(0.1 + i * 0.012, 0.012, 4, 10);
+      attachColor(tor, '#907a53', 0.04);
+      tor.rotateY(i * 0.8);
+      tor.translate(q.x, q.y - i * 0.05, q.z);
+      bag.add('rope', tor);
+    }
+  }
+
+  return posts;
+}
+
+// ---------------------------------------------------------------------------
+// Roof point sampler and the layered banana-leaf roof
+// ---------------------------------------------------------------------------
+
+function roofPoint(x, z, lift = 0) {
+  const t = clamp((x - EAVE_X) / (RIDGE_X - EAVE_X), 0, 1);
+  const sag = Math.sin(t * Math.PI) * 0.045;
+  const ripple = Math.sin(z * 2.9 + x * 1.4) * 0.016 + Math.sin(z * 6.7 - x * 2.2) * 0.008;
+  return new THREE.Vector3(x, den(x) - 0.02 - sag + ripple + lift, z);
+}
+
+function buildRoof(bag, rng) {
+  const x0 = 15.9;
+  const x1 = 20.34;
+  const z0 = -0.06;
+  const z1 = 6.05;
+
+  // Keep the roof out of the cave doorway cut into the boulder's south-west
+  // flank: no leaf or rafter may poke into the cave chamber.
+  const caveSafeX = (x, z) => (z > 4.9 ? Math.min(x, 19.95) : x);
+
+  // The continuous leaf mat underneath: windproof, keeps the rain out, and
+  // gives the loose leaves above something to sit on.
+  addQuadGrid(
+    bag,
+    'thatch',
+    18,
+    18,
+    (i, j) => {
+      const x = x0 + ((x1 - x0) * i) / 18;
+      const z = z0 + ((z1 - z0) * j) / 18;
+      const edgeX = i === 0 || i === 18;
+      const edgeZ = j === 0 || j === 18;
+      const jitterX = edgeX ? (hash(i * 13.7 + j * 5.3) - 0.5) * 0.045 : 0;
+      const jitterZ = edgeZ ? (hash(i * 3.1 + j * 17.9) - 0.5) * 0.06 : 0;
+      return roofPoint(caveSafeX(x + jitterX, z), z + jitterZ, -0.01);
+    },
+    (i, j) => [(z0 + ((z1 - z0) * j) / 18) - 2.75, (x0 + ((x1 - x0) * i) / 18) - 16.1],
+    (i, j) => {
+      const k = 0.78 + hash(i * 7.1 + j * 2.3) * 0.28;
+      return tint('#b3a172', k);
+    }
+  );
+
+  // Loose banana leaves laid down the slope, overlapping like shingles.
+  const tones = ['#a89463', '#9d8b58', '#b5a26f', '#948353', '#ad9a67', '#8e8054'];
+  for (let i = 0; i < 214; i++) {
+    const zc = randRange(rng, z0 + 0.02, z1 - 0.02);
+    const xStart = randRange(rng, 15.92, 19.9);
+    const len = randRange(rng, 0.7, 1.4);
+    const wid = randRange(rng, 0.17, 0.32);
+    const skew = randRange(rng, -0.28, 0.28);
+    const lift = randRange(rng, 0.025, 0.115);
+    const tone = tones[(rng() * tones.length) | 0];
+    const wobble = rng() * TAU;
+    addQuadGrid(
+      bag,
+      'thatch',
+      3,
+      1,
+      (a, b) => {
+        const t = a / 3;
+        const side = b - 0.5;
+        const z = zc + t * len * skew * 0.6 + side * wid * (1 - t * 0.55) + Math.sin(t * 2.2 + wobble) * 0.018;
+        const x = caveSafeX(clamp(xStart + t * len * 0.92, 15.9, x1 + 0.02), z);
+        const y = roofPoint(x, z, lift * (0.45 + 0.55 * Math.sin((0.12 + t) * Math.PI)) - t * t * 0.022).y;
+        return new THREE.Vector3(x, y, z);
+      },
+      (a, b) => [a * len * 0.32, b * wid + i * 0.37],
+      colorFnFrom([tone], rng, 0.1)
+    );
+  }
+
+  // A second, shorter layer of leaves near the eave where rain runs off.
+  for (let i = 0; i < 68; i++) {
+    const zc = randRange(rng, z0 + 0.05, z1 - 0.05);
+    const xStart = randRange(rng, 16.0, 17.2);
+    const len = randRange(rng, 0.5, 0.85);
+    const wid = randRange(rng, 0.14, 0.26);
+    addQuadGrid(
+      bag,
+      'thatch',
+      2,
+      1,
+      (a, b) => {
+        const t = a / 2;
+        const side = b - 0.5;
+        const x = xStart + t * len;
+        const z = zc + side * wid * (1 - t * 0.4);
+        return new THREE.Vector3(x, roofPoint(x, z, 0.13 + Math.sin(t * 3) * 0.03 - t * 0.04).y, z);
+      },
+      (a, b) => [a * 0.4, b * wid + i * 0.21],
+      colorFnFrom(['#b8a370', '#a08c5b'], rng, 0.12)
+    );
+  }
+
+  // Thatch cords: rope bands tied right over the leaf courses.
+  for (const x of [16.55, 17.5, 18.45, 19.4]) {
+    const pts = [];
+    for (let k = 0; k <= 8; k++) {
+      const z = 0.15 + (k / 8) * 5.7;
+      pts.push(roofPoint(x, z, 0.15));
+    }
+    for (let k = 0; k < 8; k++) {
+      bagStrut(bag, 'rope', pts[k], pts[k + 1], 0.022, '#9a8358', 4, 0.05);
+    }
+    // pegs where the cord is tied down
+    for (const z of [0.5, 2.7, 4.9]) {
+      const p = roofPoint(x, z, 0.14);
+      bagStrut(bag, 'drift', new THREE.Vector3(p.x, p.y + 0.02, p.z), new THREE.Vector3(p.x + 0.02, p.y + 0.11, p.z), 0.024, '#8b7554', 4, 0.05);
+    }
+  }
+
+  // A continuous shaggy skirt of leaves hanging over the eave, plus a few
+  // longer loose tips: this hides the ends of the roof leaves and gives the
+  // shelter its thick gathered edge.
+  addQuadGrid(
+    bag,
+    'thatch',
+    30,
+    3,
+    (i, j) => {
+      const t = i / 30;
+      const u = j / 3;
+      const z = z0 - 0.02 + t * (z1 - z0 + 0.02);
+      const base = roofPoint(16.0, z, -0.015);
+      const wob = Math.abs(Math.sin(t * 23.1 + 0.4) * 0.1 + Math.sin(t * 9.7 + 2.1) * 0.14);
+      const drop = 0.2 + wob + u * 0.08;
+      return new THREE.Vector3(
+        15.99 + u * 0.03 - Math.sin(t * 13) * 0.015,
+        base.y - u * drop,
+        z + u * Math.sin(t * 31) * 0.02
+      );
+    },
+    (i, j) => [(i / 30) * (z1 - z0 + 0.02), (j / 3) * 0.3],
+    colorFnFrom(['#9c8958', '#8a794c', '#a89360'], rng, 0.09)
+  );
+  for (let i = 0; i < 13; i++) {
+    const zc = randRange(rng, 0.06, 5.4);
+    const base = roofPoint(16.0, zc, 0.0);
+    const drop = randRange(rng, 0.22, 0.46);
+    const wid = randRange(rng, 0.05, 0.1);
+    const reach = randRange(rng, 0.05, 0.18);
+    addQuadGrid(
+      bag,
+      'thatch',
+      2,
+      1,
+      (a, b) => {
+        const t = a / 2;
+        const side = b - 0.5;
+        return new THREE.Vector3(16.0 + t * reach, base.y - 0.03 - t * drop, zc + side * wid + Math.sin(t * 2 + i) * wid * 0.4);
+      },
+      (a, b) => [a * 0.3, b * wid + i * 0.11],
+      colorFnFrom(['#a59361', '#8e7d4f'], rng, 0.1)
+    );
+  }
+  for (const z of [0.5, 1.7, 2.9, 4.1]) {
+    const p = roofPoint(16.02, z, -0.02);
+    const tor = new THREE.TorusGeometry(0.14, 0.014, 4, 10);
+    attachColor(tor, '#93784f', 0.05);
+    tor.rotateZ(0.08);
+    tor.rotateY(0.12);
+    tor.translate(p.x - 0.04, p.y - 0.13, z);
+    bag.add('rope', tor);
+  }
+
+  // The ridge against the rock: leaf rolls and rope tied into place.
+  for (let i = 0; i < 9; i++) {
+    const z = 0.1 + i * 0.62;
+    const p = roofPoint(20.16, z, 0.16);
+    const roll = new THREE.CylinderGeometry(0.11, 0.09, 0.52, 7, 1, false);
+    attachColor(roll, i % 2 ? '#8f7c52' : '#a08b5c', 0.07);
+    roll.rotateX(Math.PI / 2);
+    roll.rotateY(0.25);
+    roll.translate(p.x - 0.15, p.y, p.z);
+    bag.add('thatch', roll);
+    if (i % 2 === 0) {
+      const r = new THREE.TorusGeometry(0.12, 0.014, 4, 9);
+      attachColor(r, '#8d754c', 0.05);
+      r.rotateY(Math.PI / 2);
+      r.translate(p.x - 0.14, p.y + 0.01, p.z);
+      bag.add('rope', r);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Weathered canvas tarp patched onto the roof
+// ---------------------------------------------------------------------------
+
+function buildTarpPatch(bag, group, materials) {
+  const rng = rngFor(0x3344);
+  const cx = 18.85;
+  const cz = 1.05;
+  const halfX = 0.85;
+  const halfZ = 0.68;
+
+  const positions = [];
+  const uvs = [];
+  const idx = [];
+  const nx = 8;
+  const ny = 7;
+  for (let j = 0; j <= ny; j++) {
+    for (let i = 0; i <= nx; i++) {
+      const u = i / nx;
+      const v = j / ny;
+      const edge = Math.max(Math.abs(u - 0.5), Math.abs(v - 0.5)) * 2;
+      const torn = edge > 0.92 ? (hash(i * 9.7 + j * 3.3) - 0.5) * 0.09 : 0;
+      const x = cx + (u - 0.5) * halfX * 2 + torn;
+      const z = cz + (v - 0.5) * halfZ * 2 - torn * 0.7;
+      const ripple = Math.sin(u * 9.4 + v * 4.1) * 0.018 + Math.sin(v * 12.7 - u * 3.3) * 0.012;
+      const p = roofPoint(x, z, 0.2 + ripple - Math.max(0, edge - 0.88) * 0.07);
+      positions.push(p.x, p.y, p.z);
+      uvs.push(u * 1.7, v * 1.35);
+    }
+  }
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      const a = j * (nx + 1) + i;
+      const b = a + nx + 1;
+      idx.push(a, b, a + 1, b, b + 1, a + 1);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  attachColor(geo, '#b6a689', 0.05);
+  const mesh = new THREE.Mesh(geo, materials.tarp);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.name = 'refuge-tarp-patch';
+  group.add(mesh);
+
+  // Stitched seams and rope ties.
+  const stones = [
+    [-0.85, -0.68],
+    [0.85, -0.68],
+    [-0.85, 0.68],
+    [0.85, 0.68],
+    [0.0, -0.68],
+  ];
+  for (let i = 0; i < stones.length; i++) {
+    const u = stones[i][0] / (halfX * 2) + 0.5;
+    const v = stones[i][1] / (halfZ * 2) + 0.5;
+    const x = cx + (u - 0.5) * halfX * 2;
+    const z = cz + (v - 0.5) * halfZ * 2;
+    const p = roofPoint(x, z, 0.24);
+    const anchor = new THREE.Vector3(p.x + randRange(rng, -0.05, 0.05), p.y + 0.06, p.z + randRange(rng, -0.05, 0.05));
+    bagStrut(bag, 'rope', p, anchor, 0.013, '#9a8257', 3, 0.04);
+    const tieRing = new THREE.TorusGeometry(0.045, 0.009, 3, 7);
+    attachColor(tieRing, '#93784f', 0.04);
+    tieRing.translate(p.x, p.y + 0.02, p.z);
+    bag.add('rope', tieRing);
+    bag.add(
+      'timber',
+      box(0.16, 0.035, 0.1, anchor.x, anchor.y + 0.01, anchor.z, 0, rng() * TAU, 0, '#8a7556', 0.05)
+    );
+  }
+  // A couple of batten battens across the patch.
+  for (let i = -1; i <= 1; i += 2) {
+    const u = 0.5 + i * 0.28;
+    const a = roofPoint(cx + (u - 0.5) * halfX * 2, cz - halfZ + 0.06, 0.25);
+    const b = roofPoint(cx + (u - 0.5) * halfX * 2, cz + halfZ - 0.06, 0.25);
+    bagStrut(bag, 'drift', a, b, 0.022, '#8b7556', 4, 0.04);
+  }
+  return mesh;
+}
+
+// ---------------------------------------------------------------------------
+// Leaf fringe along the eave (the part that actually flutters)
+// ---------------------------------------------------------------------------
+
+function buildEaveFringe(materials, rng) {
+  const groups = [];
+  const pivotY = den(15.98);
+  for (let half = 0; half < 2; half++) {
+    const group = new THREE.Group();
+    group.position.set(15.99, pivotY, 2.7);
+    const geos = [];
+    const count = 16;
+    for (let i = 0; i < count; i++) {
+      const zz = half === 0 ? randRange(rng, -2.66, -0.06) : randRange(rng, 0.06, 2.66);
+      const len = randRange(rng, 0.26, 0.6);
+      const wid = randRange(rng, 0.065, 0.14);
+      const sway = randRange(rng, -0.18, 0.18);
+      const drop = randRange(rng, 0.18, 0.5);
+      const reach = 0.05 + len * 0.34;
+      const positions = [];
+      const uvs = [];
+      for (let s = 0; s <= 2; s++) {
+        const t = s / 2;
+        for (let e = 0; e < 2; e++) {
+          const side = e - 0.5;
+          positions.push(t * reach + side * wid * 0.35, -t * drop, zz + side * wid + t * sway);
+          uvs.push(t * len, e * wid + i * 0.13);
+        }
+      }
+      const idx = [0, 2, 1, 2, 3, 1, 2, 4, 3, 4, 5, 3];
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      attachColor(geo, ['#a89463', '#95834f', '#b19d6a'][i % 3], 0.08);
+      geos.push(geo);
+    }
+    const merged = mergeGeometries(geos, false);
+    geos.forEach((g) => g.dispose());
+    if (merged) {
+      const mesh = new THREE.Mesh(merged, materials.thatch);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+    group.userData.phase = half * 1.7;
+    groups.push(group);
+  }
+  return groups;
+}
+
+// ---------------------------------------------------------------------------
+// Woven wall panels, bamboo lattice, lashed frames
+// ---------------------------------------------------------------------------
+
+function weavePanel(bag, { ax, az, bx, bz, y0, hA, hB, bulge, seed, palette }) {
+  const rng = rngFor(seed);
+  const dx = bx - ax;
+  const dz = bz - az;
+  const wlen = Math.hypot(dx, dz) || 1;
+  const dirX = dx / wlen;
+  const dirZ = dz / wlen;
+  const nx = -dirZ;
+  const nz = dirX;
+
+  addQuadGrid(
+    bag,
+    'weave',
+    7,
+    4,
+    (i, j) => {
+      const t = i / 7;
+      const u = j / 4;
+      const out =
+        Math.sin(t * Math.PI) * Math.sin(u * Math.PI) * bulge +
+        Math.sin(u * 5.1 + t * 3.4) * 0.012 +
+        Math.sin(t * 12.3 + seed) * 0.008;
+      const h = lerp(hA, hB, t) * (1 - Math.pow(Math.abs(u - 0.5) * 2, 8) * 0.04);
+      return new THREE.Vector3(ax + dirX * t * wlen + nx * out, y0 + u * h, az + dirZ * t * wlen + nz * out);
+    },
+    (i, j) => [(i / 7) * wlen, (j / 4) * lerp(hA, hB, i / 7)],
+    colorFnFrom(palette, rng, 0.09)
+  );
+
+  // Frame: two uprights, a slanted head rail and a foot rail, tied with rope.
+  const topA = new THREE.Vector3(ax, y0 + hA + 0.06, az);
+  const topB = new THREE.Vector3(bx, y0 + hB + 0.06, bz);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(ax, y0 - 0.04, az), topA, 0.034, '#a68f64', 5, 0.05);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(bx, y0 - 0.04, bz), topB, 0.034, '#a68f64', 5, 0.05);
+  bagStrut(bag, 'bamboo', topA, topB, 0.028, '#aa9468', 4, 0.05);
+  bagStrut(
+    bag,
+    'bamboo',
+    new THREE.Vector3(ax, y0 + 0.04, az),
+    new THREE.Vector3(bx, y0 + 0.04, bz),
+    0.026,
+    '#9d875e',
+    4,
+    0.05
+  );
+  for (let k = 1; k < 4; k++) {
+    const t = k / 4;
+    const px = lerp(ax, bx, t) + nx * Math.sin(t * Math.PI) * bulge;
+    const pz = lerp(az, bz, t) + nz * Math.sin(t * Math.PI) * bulge;
+    const py = y0 + lerp(hA, hB, t) + 0.03;
+    const tor = new THREE.TorusGeometry(0.032, 0.009, 3, 7);
+    attachColor(tor, '#8c744c', 0.04);
+    tor.rotateY(Math.PI / 2);
+    tor.translate(px, py, pz);
+    bag.add('rope', tor);
+  }
+  // knots at the head corners
+  for (const top of [topA, topB]) {
+    bag.add('rope', knotAt(top.x, top.y + 0.02, top.z, 0.05, 0.018));
+  }
+}
+
+function knotAt(x, y, z, radius = 0.045, tube = 0.014) {
+  const geo = new THREE.TorusGeometry(radius, tube, 4, 9);
+  attachColor(geo, '#937a50', 0.05);
+  geo.rotateX(Math.PI / 2.4);
+  geo.rotateZ(0.5);
+  geo.translate(x, y, z);
+  return geo;
+}
+
+function bambooLattice(bag, { ax, az, bx, bz, yBot, yTop, spacing = 0.24, radius = 0.013, seed = 1 }) {
+  const rng = rngFor(seed);
+  const dx = bx - ax;
+  const dz = bz - az;
+  const wlen = Math.hypot(dx, dz) || 1;
+  const meanH = Math.max(0.4, (yTop(0.5) - yBot(0.5)) * 0.5 + (yTop(0) - yBot(0)) * 0.25 + (yTop(1) - yBot(1)) * 0.25);
+  const step = spacing / Math.max(wlen, meanH);
+  const at = (s, u) => {
+    const t = clamp(s, 0, 1);
+    const y = lerp(yBot(t), yTop(t), clamp(u, 0, 1));
+    return new THREE.Vector3(ax + dx * t, y, az + dz * t);
+  };
+  const strip = (s0, u0, s1, u1) => {
+    if (Math.abs(s1 - s0) + Math.abs(u1 - u0) < 0.06) return;
+    const p0 = at(s0, u0);
+    const p1 = at(s1, u1);
+    bagStrut(bag, 'bamboo', p0, p1, radius * (0.9 + rng() * 0.2), rng() > 0.5 ? '#a99267' : '#8f7c55', 4, 0.05);
+  };
+  // Rising diagonals: u = s + c.
+  for (let c = -1; c <= 1; c += step) {
+    const s0 = Math.max(0, -c);
+    const s1 = Math.min(1, 1 - c);
+    strip(s0, s0 + c, s1, s1 + c);
+  }
+  // Falling diagonals: u = -s + c.
+  for (let c = 0; c <= 2; c += step) {
+    const s0 = Math.max(0, c - 1);
+    const s1 = Math.min(1, c);
+    strip(s0, -s0 + c, s1, -s1 + c);
+  }
+  // A couple of horizontal ties.
+  for (const u of [0.12, 0.5, 0.88]) {
+    strip(0, u, 1, u);
+  }
+}
+
+function buildWalls(bag, rng) {
+  const wallZ = 0.46;
+  const y0 = SHELTER.floorY - 0.006;
+  const topAt = (x) => den(x) - 0.7;
+  const weaveTones = ['#b5a576', '#a39065', '#bdad7e', '#99885c'];
+
+  // Lower woven panels on the north side, hanging slightly unevenly.
+  const spans = [
+    [16.68, 17.5, 0.94],
+    [17.57, 18.4, 0.9],
+    [18.47, 19.3, 0.96],
+    [19.37, 19.93, 0.88],
+  ];
+  for (let i = 0; i < spans.length; i++) {
+    const [xa, xb, hang] = spans[i];
+    const hA = (topAt(xa) - y0) * hang;
+    const hB = (topAt(xb) - y0) * hang;
+    weavePanel(bag, {
+      ax: xa,
+      az: wallZ + (i % 2 ? 0.008 : 0),
+      bx: xb,
+      bz: wallZ + (i % 2 ? -0.008 : 0),
+      y0,
+      hA,
+      hB,
+      bulge: 0.026 + (i % 3) * 0.006,
+      seed: 200 + i * 7,
+      palette: weaveTones,
+    });
+  }
+
+  // Uprights for the north wall.
+  const northBamboo = [16.62, 17.53, 18.43, 19.34, 19.97];
+  for (const x of northBamboo) {
+    const top = roofPoint(x, wallZ, -0.09);
+    bagStrut(bag, 'bamboo', new THREE.Vector3(x, y0 - 0.03, wallZ - 0.02), new THREE.Vector3(x, top.y, wallZ - 0.02), 0.032, '#a08a60', 5, 0.05);
+  }
+
+  // Open lattice band under the eaves so smoke and wind can pass.
+  bambooLattice(bag, {
+    ax: 16.68,
+    az: wallZ + 0.03,
+    bx: 19.93,
+    bz: wallZ + 0.03,
+    yBot: (t) => topAt(lerp(16.68, 19.93, t)) - 0.02,
+    yTop: (t) => roofPoint(lerp(16.68, 19.93, t), wallZ + 0.03, -0.12).y,
+    spacing: 0.27,
+    radius: 0.012,
+    seed: 77,
+  });
+
+  // West wall: a single woven windbreak between the post and the entry.
+  weavePanel(bag, {
+    ax: 16.42,
+    az: 0.52,
+    bx: 16.42,
+    bz: 1.98,
+    y0,
+    hA: 1.85,
+    hB: 1.74,
+    bulge: 0.03,
+    seed: 311,
+    palette: weaveTones,
+  });
+  bagStrut(bag, 'bamboo', new THREE.Vector3(16.42, y0 - 0.03, 1.98), new THREE.Vector3(16.42, roofPoint(16.42, 1.98, -0.09).y, 1.98), 0.03, '#a08a60', 5, 0.05);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(16.42, y0 - 0.03, 0.52), new THREE.Vector3(16.42, roofPoint(16.42, 0.52, -0.09).y, 0.52), 0.03, '#a08a60', 5, 0.05);
+
+  // Short valance of woven mat hanging over the entry, rolled at the top.
+  const valRng = rngFor(0x8a11);
+  addQuadGrid(
+    bag,
+    'mat',
+    5,
+    3,
+    (i, j) => {
+      const t = i / 5;
+      const u = j / 3;
+      const z = 2.06 + t * 0.96;
+      return new THREE.Vector3(16.44 + Math.sin(u * 2.2 + t) * 0.018, 9.9 - u * 0.5 - Math.sin(t * Math.PI) * 0.05, z);
+    },
+    (i, j) => [(i / 5) * 0.96, (j / 3) * 0.5],
+    colorFnFrom(['#a99a6d', '#94865c'], valRng, 0.08)
+  );
+  bagCyl(bag, 'bamboo', 0.032, 0.032, 1.02, 5, 16.44, 9.92, 2.54, Math.PI / 2, 0, 0, '#a48e63', 0.05);
+
+  // South lattice: mostly open, keeps the fire's spark off the dry leaves.
+  bambooLattice(bag, {
+    ax: 16.62,
+    az: 5.24,
+    bx: 19.98,
+    bz: 5.2,
+    yBot: () => SHELTER.floorY + 0.18,
+    yTop: () => den(18.3) - 0.32,
+    spacing: 0.3,
+    radius: 0.014,
+    seed: 91,
+  });
+  for (const [x, z] of [
+    [16.62, 5.24],
+    [18.3, 5.22],
+    [19.98, 5.2],
+  ]) {
+    bagStrut(bag, 'drift', new THREE.Vector3(x, SHELTER.floorY - 0.02, z), new THREE.Vector3(x, den(x) - 0.24, z), 0.05, '#96805f', 6, 0.05);
+  }
+
+  // A hide stretched out to dry at the foot of the boulder wall.
+  const hideRng = rngFor(0x5e02);
+  addQuadGrid(
+    bag,
+    'hide',
+    6,
+    5,
+    (i, j) => {
+      const t = i / 6;
+      const u = j / 5;
+      const tu = t * 2 - 1;
+      const uu = u * 2 - 1;
+      const taperZ = 1 - 0.22 * Math.pow(Math.abs(uu), 5);
+      const taperY = 1 - 0.22 * Math.pow(Math.abs(tu), 5);
+      const z = 3.71 + tu * 0.78 * taperZ;
+      const y = 8.37 + uu * 0.42 * taperY;
+      const bulge = -0.02 - Math.sin(t * Math.PI) * Math.sin(u * Math.PI) * 0.07;
+      return new THREE.Vector3(20.07 + bulge + Math.sin(u * 7 + t * 4) * 0.012, y, z);
+    },
+    (i, j) => [(i / 6) * 1.5, (j / 5) * 0.82],
+    colorFnFrom(['#8c6544', '#7a5639', '#9b7350'], hideRng, 0.07)
+  );
+  // Rock pegs and ties holding the hide.
+  const pegRng = rngFor(0x7e14);
+  for (const [z, y] of [
+    [2.98, 8.77],
+    [4.44, 8.77],
+    [2.98, 7.98],
+    [4.44, 7.98],
+    [3.71, 8.78],
+  ]) {
+    bagStrut(bag, 'drift', new THREE.Vector3(20.24, y, z), new THREE.Vector3(20.07, y + randRange(pegRng, -0.03, 0.03), z + randRange(pegRng, -0.03, 0.03)), 0.02, '#8a7454', 4, 0.05);
+    bagStrut(bag, 'rope', new THREE.Vector3(20.07, y + 0.01, z + 0.01), new THREE.Vector3(20.04, y + (y > 8.4 ? -0.02 : 0.02), z), 0.011, '#947a4e', 3, 0.04);
+  }
+
+  // Rafter-hung coil of rope at the north-west corner.
+  for (let i = 0; i < 4; i++) {
+    const tor = new THREE.TorusGeometry(0.19 + i * 0.02, 0.021, 5, 16);
+    attachColor(tor, '#8f7449', 0.05);
+    tor.rotateY(0.3);
+    tor.rotateX(0.15 + i * 0.03);
+    tor.translate(16.38, 9.75 - i * 0.045, 4.68);
+    bag.add('rope', tor);
+  }
+  bagStrut(bag, 'rope', new THREE.Vector3(16.4, 10.15, 4.68), new THREE.Vector3(16.38, 9.77, 4.68), 0.012, '#947a4e', 3, 0.04);
+
+  // A pair of spare bamboo poles leaning in the north-east corner, plus a fish
+  // spear half-finished against the rock.
+  bagStrut(bag, 'bamboo', new THREE.Vector3(19.9, SHELTER.floorY, 0.55), new THREE.Vector3(19.76, 10.2, 0.34), 0.038, '#b09a6c', 5, 0.05);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(19.82, SHELTER.floorY, 0.74), new THREE.Vector3(19.62, 10.12, 0.62), 0.036, '#a48e62', 5, 0.05);
+  bagStrut(bag, 'drift', new THREE.Vector3(19.62, SHELTER.floorY + 0.1, 1.12), new THREE.Vector3(20.02, 9.94, 1.85), 0.024, '#8d7757', 4, 0.05);
+  bagStrut(bag, 'rope', new THREE.Vector3(19.9, 8.06, 0.5), new THREE.Vector3(19.95, 8.06, 0.85), 0.02, '#947a4e', 3, 0.04);
+}
+
+// ---------------------------------------------------------------------------
+// Static clutter: shells, baskets, gourds, jars, rope, driftwood, coconuts
+// ---------------------------------------------------------------------------
+
+function shellGeometry(scale = 1, seed = 1) {
+  const rng = rngFor(seed);
+  const geo = new THREE.SphereGeometry(0.1 * scale, 9, 5, 0, TAU, 0, Math.PI * 0.52);
+  geo.scale(1.05, 0.4, 1.2);
+  attachColor(geo, rng() > 0.5 ? '#e2d4b8' : '#d3c2a2', 0.04);
+  return geo;
+}
+
+function coconutGeometry(scale = 1, seed = 1) {
+  const rng = rngFor(seed);
+  const geo = new THREE.IcosahedronGeometry(0.1 * scale, 1);
+  geo.scale(1, 0.92 + rng() * 0.12, 1.04);
+  attachColor(geo, '#6b543c', 0.08);
+  return geo;
+}
+
+function gourdsGeometry(scale = 1) {
+  const geos = [];
+  const body = new THREE.SphereGeometry(0.075 * scale, 9, 7);
+  body.scale(1, 0.95, 1.1);
+  attachColor(body, '#a99063', 0.05);
+  geos.push(body);
+  const neck = new THREE.CylinderGeometry(0.028 * scale, 0.04 * scale, 0.09 * scale, 7);
+  attachColor(neck, '#a58a5d', 0.05);
+  neck.translate(0, 0.085 * scale, 0);
+  geos.push(neck);
+  const merged = mergeGeometries(geos, false);
+  geos.forEach((g) => g.dispose());
+  return merged;
+}
+
+function clayBowlGeometry(scale = 1, seed = 1) {
+  const rng = rngFor(seed);
+  const geos = [];
+  const bowl = new THREE.CylinderGeometry(0.115 * scale, 0.075 * scale, 0.075 * scale, 12, 1, true);
+  attachColor(bowl, '#b58a64', 0.06);
+  geos.push(bowl);
+  const base = new THREE.CylinderGeometry(0.075 * scale, 0.06 * scale, 0.012 * scale, 12);
+  attachColor(base, '#9b7252', 0.05);
+  base.translate(0, -0.038 * scale, 0);
+  geos.push(base);
+  const inside = new THREE.CylinderGeometry(0.102 * scale, 0.102 * scale, 0.006 * scale, 12);
+  attachColor(inside, rng() > 0.5 ? '#4a3a2a' : '#6a5a3e', 0.05);
+  inside.translate(0, 0.026 * scale, 0);
+  geos.push(inside);
+  const merged = mergeGeometries(geos, false);
+  geos.forEach((g) => g.dispose());
+  return merged;
+}
+
+function basketGeometry(scale = 1, seed = 1) {
+  const rng = rngFor(seed);
+  const geos = [];
+  const body = new THREE.CylinderGeometry(0.2 * scale, 0.155 * scale, 0.24 * scale, 11, 1, true);
+  attachColor(body, '#a09062', 0.06);
+  geos.push(body);
+  const base = new THREE.CylinderGeometry(0.155 * scale, 0.14 * scale, 0.02 * scale, 11);
+  attachColor(base, '#8a7a50', 0.05);
+  base.translate(0, -0.12 * scale, 0);
+  geos.push(base);
+  const rim = new THREE.TorusGeometry(0.2 * scale, 0.016 * scale, 4, 14);
+  attachColor(rim, '#958454', 0.05);
+  rim.rotateX(Math.PI / 2);
+  rim.translate(0, 0.12 * scale, 0);
+  geos.push(rim);
+  const handle = new THREE.TorusGeometry(0.19 * scale, 0.013 * scale, 4, 14, Math.PI);
+  attachColor(handle, '#958454', 0.05);
+  handle.translate(0, 0.12 * scale, 0);
+  geos.push(handle);
+  const merged = mergeGeometries(geos, false);
+  geos.forEach((g) => g.dispose());
+  return merged;
+}
+
+function clayJarGeometry(scale = 1) {
+  const profile = [
+    [0.03, 0],
+    [0.13, 0.015],
+    [0.185, 0.11],
+    [0.175, 0.26],
+    [0.11, 0.37],
+    [0.075, 0.4],
+    [0.078, 0.43],
+  ].map(([r, y]) => new THREE.Vector2(r * scale, y * scale));
+  const geo = new THREE.LatheGeometry(profile, 14);
+  attachColor(geo, '#aa7a56', 0.05);
+  return geo;
+}
+
+function buildClutter(bag, rng) {
+  const fy = SHELTER.floorY;
+
+  // Shells: on the table, on a beam, scattered on the ledge.
+  const shellSpots = [
+    [17.62, 2.72, 8.365, 0.5, 1.0],
+    [17.05, 2.06, 8.365, -0.9, 0.85],
+    [18.52, 4.92, 7.875, 0.2, 1.15],
+    [16.94, 0.86, 7.865, 1.5, 0.9],
+    [19.62, 3.62, 7.875, 0.7, 1.05],
+  ];
+  for (let i = 0; i < shellSpots.length; i++) {
+    const [x, z, y, ry, sc] = shellSpots[i];
+    const g = shellGeometry(sc, 30 + i);
+    g.rotateY(ry);
+    g.translate(x, y, z);
+    bag.add('shell', g);
+  }
+  // Shells hanging on the south lattice.
+  for (let i = 0; i < 3; i++) {
+    const x = 17.3 + i * 1.05;
+    const y = 10.25 - i * 0.12;
+    const z = 5.19;
+    bagStrut(bag, 'rope', new THREE.Vector3(x, y + 0.45, z), new THREE.Vector3(x, y + 0.04, z), 0.008, '#947a4e', 3, 0.04);
+    const g = shellGeometry(0.9, 60 + i);
+    g.rotateX(Math.PI);
+    g.translate(x, y, z);
+    bag.add('shell', g);
+  }
+
+  // Baskets and their contents.
+  const basketSpots = [
+    [16.66, 1.62, 0.95, 0.55],
+    [19.74, 4.12, 0.8, -0.7],
+  ];
+  for (let i = 0; i < basketSpots.length; i++) {
+    const [x, z, sc, ry] = basketSpots[i];
+    const g = basketGeometry(sc, 70 + i);
+    g.rotateY(ry);
+    g.translate(x, fy + 0.1 * sc, z);
+    bag.add('weave', g);
+    if (i === 0) {
+      for (let k = 0; k < 3; k++) {
+        const c = coconutGeometry(0.95, 90 + k);
+        c.translate(x + Math.cos(k * 2.1) * 0.08, fy + 0.16, z + Math.sin(k * 2.1) * 0.07);
+        bag.add('drift', c);
+      }
+      // a couple of dried limes / small gourds
+      for (let k = 0; k < 2; k++) {
+        const c = coconutGeometry(0.62, 120 + k);
+        c.translate(x - 0.1 + k * 0.07, fy + 0.16, z + 0.06 - k * 0.04);
+        bag.add('clay', c);
+      }
+    } else {
+      const gg = gourdsGeometry(1.0);
+      gg.rotateZ(0.4);
+      gg.translate(x, fy + 0.16, z);
+      bag.add('clay', gg);
+    }
+  }
+
+  // Clay water jar against the south wall, well clear of the bridge landing.
+  const jar = clayJarGeometry(1.0);
+  jar.translate(16.55, fy + 0.02, 4.62);
+  bag.add('clay', jar);
+  const lid = new THREE.CylinderGeometry(0.1, 0.1, 0.012, 12);
+  attachColor(lid, '#6d7a4a', 0.05);
+  lid.translate(16.55, fy + 0.43, 4.62);
+  bag.add('mat', lid);
+  // Coconuts on the floor near the bed and at the fire.
+  for (let i = 0; i < 3; i++) {
+    const c = coconutGeometry(1.0, 140 + i);
+    c.translate(18.35 + i * 0.13, fy + 0.1, 2.55 - i * 0.1);
+    bag.add('drift', c);
+  }
+  for (let i = 0; i < 2; i++) {
+    const c = coconutGeometry(0.95, 150 + i);
+    c.translate(18.62 + i * 0.16, fy + 0.09, 4.2 - i * 0.12);
+    bag.add('drift', c);
+  }
+
+  // Rope coil on the floor in the north-west corner, out of the walk route.
+  for (let i = 0; i < 4; i++) {
+    const tor = new THREE.TorusGeometry(0.24 + i * 0.024, 0.022, 5, 16);
+    attachColor(tor, '#8c754e', 0.05);
+    tor.rotateX(Math.PI / 2);
+    tor.rotateZ(i * 0.25);
+    tor.translate(16.3, fy + 0.03 + i * 0.03, 1.02);
+    bag.add('rope', tor);
+  }
+  bagStrut(bag, 'rope', new THREE.Vector3(16.3, fy + 0.16, 1.02), new THREE.Vector3(16.42, fy + 0.78, 1.34), 0.012, '#947a4e', 3, 0.04);
+
+  // Driftwood pile by the fire and a big silver log at the south rim.
+  const piles = [
+    [18.86, 5.32, 0.16, 0.32],
+    [19.02, 5.42, 0.3, -0.4],
+    [18.7, 5.46, 0.1, 1.1],
+  ];
+  for (let i = 0; i < piles.length; i++) {
+    const [x, z, y, ry] = piles[i];
+    const log = new THREE.CylinderGeometry(0.07 + i * 0.012, 0.08 + i * 0.012, 0.9 + i * 0.2, 6, 1, false);
+    attachColor(log, i % 2 ? '#8e7958' : '#a08a66', 0.06);
+    log.rotateZ(Math.PI / 2);
+    log.rotateY(ry);
+    log.translate(x, fy + y + 0.08, z);
+    bag.add('drift', log);
+  }
+  const silverLog = new THREE.CylinderGeometry(0.13, 0.16, 2.3, 7, 1, false);
+  attachColor(silverLog, '#a99a80', 0.06);
+  silverLog.rotateZ(Math.PI / 2);
+  silverLog.rotateY(0.28);
+  silverLog.translate(19.16, LEDGE_Y + 0.2, 5.78);
+  bag.add('drift', silverLog);
+  bag.add('drift', stoneBlob({ detail: 1, sx: 0.22, sy: 0.16, sz: 0.18, seed: 42.1, jag: 2.0, x: 19.98, y: LEDGE_Y + 0.16, z: 5.42, color: '#7d6e58' }));
+
+  // A stack of flat stones by the hearth and a small mortar.
+  bag.add('rock', stoneBlob({ detail: 1, sx: 0.18, sy: 0.06, sz: 0.16, seed: 81.1, jag: 1.5, x: 18.62, y: fy + 0.02, z: 4.02, color: '#5b5c52' }));
+  bag.add('rock', stoneBlob({ detail: 1, sx: 0.16, sy: 0.05, sz: 0.15, seed: 82.7, jag: 1.5, x: 18.67, y: fy + 0.09, z: 4.06, color: '#606157' }));
+  const mortar = new THREE.CylinderGeometry(0.13, 0.1, 0.14, 10, 1, true);
+  attachColor(mortar, '#8f7a5f', 0.05);
+  mortar.translate(18.74, fy + 0.09, 4.06);
+  bag.add('rock', mortar);
+  bag.add('rock', stoneBlob({ detail: 1, sx: 0.07, sy: 0.14, sz: 0.07, seed: 77.4, jag: 1.2, x: 18.74, y: fy + 0.16, z: 4.1, color: '#8a8373' }));
+
+  // Sun-bleached turtle shell / big flat shell leaning on the rock.
+  const turtle = shellGeometry(2.6, 170);
+  turtle.rotateZ(1.12);
+  turtle.rotateY(0.4);
+  turtle.translate(20.62, LEDGE_Y + 0.16, 1.1);
+  bag.add('shell', turtle);
+
+  // A string of small shells and bone beads over the west post.
+  const beadCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(16.4, 9.86, 0.58),
+    new THREE.Vector3(16.3, 9.58, 0.86),
+    new THREE.Vector3(16.42, 9.36, 1.12),
+  ]);
+  bag.add('rope', new THREE.TubeGeometry(beadCurve, 10, 0.007, 3, false));
+  for (let i = 0; i < 5; i++) {
+    const g = shellGeometry(0.5 + (i % 2) * 0.2, 180 + i);
+    const p = beadCurve.getPoint(0.15 + i * 0.17);
+    g.rotateX(1.2);
+    g.translate(p.x, p.y - 0.02, p.z);
+    bag.add('shell', g);
+  }
+  void rng;
+}
+
+// ---------------------------------------------------------------------------
+// The bed: driftwood frame, woven mat, layered hides, patchwork, netting
+// ---------------------------------------------------------------------------
+
+function buildBed(bag, rng) {
+  const fy = SHELTER.floorY;
+  const bx = 19.28;
+  const bz = 1.52;
+  const w = 1.16;
+  const d = 1.9;
+  const x0 = bx - w * 0.5;
+  const x1 = bx + w * 0.5;
+  const z0 = bz - d * 0.5;
+  const z1 = bz + d * 0.5;
+  const railY = fy + 0.27;
+  const postTops = [];
+
+  const corners = [
+    [x0, z0, 0.78],
+    [x1, z0, 0.72],
+    [x0, z1, 0.62],
+    [x1, z1, 0.58],
+  ];
+  for (let i = 0; i < corners.length; i++) {
+    const [px, pz, h] = corners[i];
+    const base = new THREE.Vector3(px + (rng() - 0.5) * 0.03, fy - 0.01, pz + (rng() - 0.5) * 0.03);
+    const knee = new THREE.Vector3(px + (rng() - 0.5) * 0.05, fy + h * 0.55, pz + (rng() - 0.5) * 0.05);
+    const top = new THREE.Vector3(px + (rng() - 0.5) * 0.04, fy + h, pz + (rng() - 0.5) * 0.04);
+    bagStrut(bag, 'drift', base, knee, 0.058, '#9a8160', 6, 0.06);
+    bagStrut(bag, 'drift', knee, top, 0.05, '#9a8160', 6, 0.06);
+    bag.add('drift', stoneBlob({ detail: 1, sx: 0.065, sy: 0.04, sz: 0.06, seed: 300 + i * 4.4, jag: 1.6, x: top.x, y: top.y + 0.02, z: top.z, color: '#8b7453' }));
+    postTops.push(top);
+  }
+
+  // Rails and slats.
+  for (const [a, b] of [
+    [new THREE.Vector3(x0, railY, z0), new THREE.Vector3(x0, railY + 0.01, z1)],
+    [new THREE.Vector3(x1, railY, z0), new THREE.Vector3(x1, railY + 0.01, z1)],
+    [new THREE.Vector3(x0, railY, z0), new THREE.Vector3(x1, railY + 0.01, z0)],
+    [new THREE.Vector3(x0, railY, z1), new THREE.Vector3(x1, railY + 0.01, z1)],
+  ]) {
+    bagStrut(bag, 'drift', a, b, 0.042, '#8f7859', 5, 0.05);
+  }
+  for (let s = 0; s < 6; s++) {
+    const z = z0 + 0.12 + (s / 5) * (d - 0.24);
+    bagBox(bag, 'bamboo', w - 0.1, 0.032, 0.11, bx, fy + 0.31, z, 0, 0, 0, '#a89266', 0.05);
+  }
+
+  // Woven mat on the slats.
+  addQuadGrid(
+    bag,
+    'mat',
+    6,
+    7,
+    (i, j) => {
+      const u = i / 6;
+      const v = j / 7;
+      const x = x0 + 0.05 + u * (w - 0.1);
+      const z = z0 + 0.06 + v * (d - 0.12);
+      const sag = Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * 0.025;
+      return new THREE.Vector3(x, fy + 0.345 - sag, z);
+    },
+    (i, j) => [(i / 6) * w, (j / 7) * d],
+    colorFnFrom(['#b5a270', '#a08e5e', '#c0ae7c'], rng, 0.08)
+  );
+
+  // Layered hides and furs, the top one spilling over the rails.
+  for (let layer = 0; layer < 3; layer++) {
+    const palettes = [
+      ['#7a5a3e', '#8d6b4b', '#6b4d34'],
+      ['#9c7c58', '#b0906a', '#856545'],
+      ['#a98a66', '#c2a37c', '#8a6b4c'],
+    ];
+    addQuadGrid(
+      bag,
+      'hide',
+      7,
+      7,
+      (i, j) => {
+        const u = i / 7;
+        const v = j / 7;
+        const edge = Math.max(Math.abs(u - 0.5), Math.abs(v - 0.5)) * 2;
+        const x = x0 - 0.03 + u * (w + 0.06);
+        const z = z0 + 0.02 + v * (d - 0.02) + layer * 0.02;
+        const sag = Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * 0.04;
+        const drape = Math.max(0, edge - 0.78) * (0.3 + layer * 0.06);
+        return new THREE.Vector3(x, fy + 0.4 + layer * 0.055 - sag - drape, z);
+      },
+      (i, j) => [(i / 7) * w, (j / 7) * d],
+      colorFnFrom(palettes[layer], rng, 0.09)
+    );
+  }
+  // Fat fur pillow layer near the head.
+  addQuadGrid(
+    bag,
+    'hide',
+    5,
+    4,
+    (i, j) => {
+      const u = i / 5;
+      const v = j / 4;
+      const x = x0 + 0.12 + u * (w - 0.24);
+      const z = z0 + 0.1 + v * 0.42;
+      return new THREE.Vector3(x, fy + 0.55 + Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * 0.07, z);
+    },
+    (i, j) => [(i / 5) * w, (j / 4) * 0.42],
+    colorFnFrom(['#c0a681', '#a88f6c', '#d0b895'], rng, 0.07)
+  );
+
+  // Patchwork blanket over the foot of the bed, folded back at the top.
+  addQuadGrid(
+    bag,
+    'patch',
+    6,
+    5,
+    (i, j) => {
+      const u = i / 6;
+      const v = j / 5;
+      const z = z1 - 0.08 - v * 0.78;
+      const x = x0 - 0.02 + u * (w + 0.04);
+      const edge = Math.abs(u - 0.5) * 2;
+      const drape = Math.max(0, edge - 0.8) * 0.18;
+      return new THREE.Vector3(x, fy + 0.58 - Math.max(0, v - 0.7) * 0.08 - drape + Math.sin(u * 9) * 0.01, z);
+    },
+    (i, j) => [(i / 6) * (w + 0.04), (j / 5) * 0.78],
+    colorFnFrom(['#a88b68', '#8f7a63', '#c0aa87'], rng, 0.08)
+  );
+  bagBox(bag, 'patch', w + 0.02, 0.11, 0.16, bx, fy + 0.63, z1 - 0.3, 0.06, 0, 0, '#b39b76', 0.03);
+
+  // Patchwork cloth hanging off both long sides of the bed, frayed at the hem.
+  for (const side of [-1, 1]) {
+    const xEdge = side < 0 ? x0 - 0.02 : x1 + 0.02;
+    addQuadGrid(
+      bag,
+      'patch',
+      4,
+      2,
+      (i, j) => {
+        const t = i / 4;
+        const v = j / 2;
+        const z = z0 + 0.28 + t * 1.4;
+        const top = fy + 0.55;
+        const drop = 0.34 + Math.abs(Math.sin(t * 7.3 + side)) * 0.12;
+        const y = top - v * drop * (0.75 + 0.25 * Math.sin(t * Math.PI));
+        const x = xEdge + side * (0.02 + v * 0.05) + Math.sin(t * 5 + v * 3) * 0.012;
+        return new THREE.Vector3(x, y, z);
+      },
+      (i, j) => [(i / 4) * 1.4, (j / 2) * 0.4],
+      colorFnFrom(['#9c8664', '#83704f', '#a8916c'], rng, 0.09)
+    );
+  }
+
+  // Two soft hide pillows and a folded fur at the head.
+  for (let i = 0; i < 2; i++) {
+    const px = bx - 0.26 + i * 0.27;
+    const pillow = new THREE.IcosahedronGeometry(1, 1);
+    pillow.scale(0.29, 0.115, 0.19);
+    attachColor(pillow, i ? '#b9a17c' : '#a68c69', 0.05);
+    pillow.rotateY(0.18 - i * 0.36);
+    pillow.translate(px, fy + 0.59, z0 + 0.32 + i * 0.04);
+    bag.add(i ? 'patch' : 'hide', pillow);
+  }
+  const fold = new THREE.IcosahedronGeometry(1, 1);
+  fold.scale(0.4, 0.13, 0.22);
+  attachColor(fold, '#8d6b4b', 0.05);
+  fold.rotateY(0.5);
+  fold.translate(bx, fy + 0.62, z0 + 0.06);
+  bag.add('hide', fold);
+
+  // Mosquito netting: sagging ropes from the tall head posts to the roof.
+  const netRng = rngFor(0xe11);
+  for (const top of [postTops[0], postTops[1]]) {
+    const anchor = new THREE.Vector3(top.x + (netRng() - 0.5) * 0.1, roofPoint(top.x, top.z, -0.16).y, top.z + (netRng() - 0.5) * 0.1);
+    const mid = new THREE.Vector3((top.x + anchor.x) * 0.5, (top.y + anchor.y) * 0.5 - 0.06, (top.z + anchor.z) * 0.5);
+    bag.add('rope', new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(top, mid, anchor), 6, 0.008, 3, false));
+  }
+  // Cross net over the mattress.
+  for (let i = 0; i < 3; i++) {
+    const z = z0 + 0.35 + i * 0.55;
+    const a = new THREE.Vector3(x0 + 0.06, fy + 1.0, z);
+    const b = new THREE.Vector3(x1 - 0.06, fy + 1.02, z);
+    const mid = new THREE.Vector3(bx, fy + 0.9, z + 0.02);
+    bag.add('rope', new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(a, mid, b), 5, 0.007, 3, false));
+  }
+  for (let i = 0; i < 2; i++) {
+    const x = x0 + 0.2 + i * 0.55;
+    const a = new THREE.Vector3(x, fy + 1.02, z0 + 0.16);
+    const b = new THREE.Vector3(x, fy + 0.98, z0 + 1.6);
+    const mid = new THREE.Vector3(x, fy + 0.9, z0 + 0.88);
+    bag.add('rope', new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(a, mid, b), 5, 0.006, 3, false));
+  }
+
+  // A small driftwood trunk beside the bed for a lamp and a spare blanket.
+  const trunk = new THREE.CylinderGeometry(0.15, 0.17, 0.42, 7, 1, false);
+  attachColor(trunk, '#9a825f', 0.06);
+  trunk.rotateY(0.4);
+  trunk.translate(18.44, fy + 0.21, 2.52);
+  bag.add('drift', trunk);
+  bagBox(bag, 'patch', 0.34, 0.07, 0.26, 18.44, fy + 0.45, 2.52, 0, 0.5, 0, '#ab9270', 0.04);
+
+  return { top: fy + 0.66, x: bx, z: bz };
+}
+
+// ---------------------------------------------------------------------------
+// Low driftwood table with clay, gourds and the candle lantern
+// ---------------------------------------------------------------------------
+
+function buildTable(bag, rng) {
+  const fy = SHELTER.floorY;
+  const x = 17.2;
+  const z = 2.42;
+  const topY = fy + 0.5;
+
+  // Two uneven driftwood slabs for a top.
+  bag.add('drift', box(0.9, 0.065, 0.58, x, topY, z, 0.015, 0.09, 0.01, '#a18a68', 0.04));
+  bag.add('drift', box(0.72, 0.05, 0.42, x + 0.08, topY + 0.055, z - 0.06, -0.02, -0.12, 0.02, '#b09672', 0.04));
+  // Three branch legs, splayed.
+  const legs = [
+    [-0.34, -0.2],
+    [0.34, -0.18],
+    [0.02, 0.24],
+  ];
+  for (let i = 0; i < legs.length; i++) {
+    const [ox, oz] = legs[i];
+    const top = new THREE.Vector3(x + ox, topY - 0.03, z + oz);
+    const foot = new THREE.Vector3(x + ox * 1.35 + (rng() - 0.5) * 0.05, fy, z + oz * 1.35 + (rng() - 0.5) * 0.05);
+    bagStrut(bag, 'drift', foot, top, 0.048, '#977f5d', 5, 0.05);
+  }
+  // A cross stretcher and a rope tie.
+  bagStrut(bag, 'bamboo', new THREE.Vector3(x - 0.3, fy + 0.16, z - 0.1), new THREE.Vector3(x + 0.3, fy + 0.17, z - 0.08), 0.025, '#a08a5e', 4, 0.05);
+  bag.add('rope', knotAt(x + 0.2, fy + 0.2, z - 0.12, 0.055, 0.013));
+
+  // Bowls, a gourd, a horn spoon and a folded cloth on the table.
+  const b1 = clayBowlGeometry(1.0, 400);
+  b1.translate(x - 0.28, topY + 0.065, z + 0.12);
+  bag.add('clay', b1);
+  const b2 = clayBowlGeometry(0.8, 401);
+  b2.translate(x + 0.1, topY + 0.062, z + 0.16);
+  bag.add('clayDark', b2);
+  const gd = gourdsGeometry(1.15);
+  gd.rotateZ(1.2);
+  gd.translate(x + 0.26, topY + 0.13, z - 0.1);
+  bag.add('clay', gd);
+  // A dried gourd hanging off the table edge.
+  const gd2 = gourdsGeometry(1.35);
+  gd2.rotateZ(0.35);
+  gd2.translate(x - 0.42, topY - 0.3, z - 0.12);
+  bag.add('clay', gd2);
+  bagStrut(bag, 'rope', new THREE.Vector3(x - 0.4, topY - 0.02, z - 0.12), new THREE.Vector3(x - 0.42, topY - 0.16, z - 0.12), 0.008, '#947a4e', 3, 0.04);
+
+  // Candle lantern: a little bamboo-framed house with a translucent hide shell.
+  const lx = x + 0.17;
+  const lz = z - 0.18;
+  const baseY = topY + 0.075;
+  bagCyl(bag, 'drift', 0.105, 0.115, 0.028, 12, lx, baseY + 0.014, lz, 0, 0, 0, '#9d8664', 0.04);
+  const corners4 = [
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ];
+  for (const [sx, sz] of corners4) {
+    bagStrut(
+      bag,
+      'bamboo',
+      new THREE.Vector3(lx + sx * 0.078, baseY, lz + sz * 0.078),
+      new THREE.Vector3(lx + sx * 0.062, baseY + 0.385, lz + sz * 0.062),
+      0.011,
+      '#a8905f',
+      4,
+      0.04
+    );
+  }
+  bagCyl(bag, 'drift', 0.095, 0.082, 0.026, 10, lx, baseY + 0.398, lz, 0, 0, 0, '#9a8260', 0.04);
+  bagCyl(bag, 'bamboo', 0.012, 0.012, 0.07, 5, lx, baseY + 0.445, lz, 0, 0, 0, '#a58e60', 0.04);
+  bag.add('rope', knotAt(lx, baseY + 0.47, lz, 0.055, 0.011));
+
+  // Translucent wind shell (hide / paper), slightly tapered.
+  const shell = new THREE.CylinderGeometry(0.082, 0.096, 0.33, 11, 1, true);
+  attachColor(shell, '#e6c898', 0.02);
+  shell.translate(lx, baseY + 0.21, lz);
+  bag.add('lanternShell', shell);
+  // Candle wax and wick inside.
+  bagCyl(bag, 'candle', 0.043, 0.048, 0.095, 9, lx, baseY + 0.075, lz, 0, 0, 0, '#e0caa0', 0.02);
+  bagCyl(bag, 'candle', 0.005, 0.005, 0.022, 4, lx, baseY + 0.132, lz, 0, 0, 0, '#3d332a', 0.02);
+  // Shell vent holes so it does not smoke out.
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * TAU + 0.4;
+    const vent = new THREE.TorusGeometry(0.016, 0.005, 3, 6);
+    attachColor(vent, '#8f7a54', 0.05);
+    vent.rotateY(Math.PI / 2);
+    vent.rotateX(a);
+    vent.translate(lx + Math.cos(a) * 0.09, baseY + 0.36, lz + Math.sin(a) * 0.09);
+    bag.add('drift', vent);
+  }
+
+  return { topY, x, z, lantern: { x: lx, y: baseY + 0.14, z: lz } };
+}
+
+// ---------------------------------------------------------------------------
+// Second candle by the bed
+// ---------------------------------------------------------------------------
+
+function buildBedCandle(bag, rng) {
+  const fy = SHELTER.floorY;
+  const x = 19.08;
+  const z = 0.68;
+  const y = fy + 0.78;
+
+  // Driftwood shelf pinned to the north wall.
+  bagBox(bag, 'drift', 0.38, 0.035, 0.2, x, y, z + 0.04, 0, 0.06, 0, '#9c8461', 0.04);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(x - 0.14, y - 0.28, 0.53), new THREE.Vector3(x - 0.14, y - 0.02, z + 0.1), 0.018, '#a38c60', 4, 0.04);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(x + 0.14, y - 0.28, 0.53), new THREE.Vector3(x + 0.14, y - 0.02, z + 0.1), 0.018, '#a38c60', 4, 0.04);
+  bagStrut(bag, 'rope', new THREE.Vector3(x - 0.14, y - 0.03, z + 0.08), new THREE.Vector3(x + 0.14, y - 0.03, z + 0.08), 0.009, '#947a4e', 3, 0.04);
+
+  // Clay dish, wax candle, a pinch of dried herb.
+  const dish = clayBowlGeometry(0.72, 444);
+  dish.translate(x - 0.02, y + 0.045, z + 0.05);
+  bag.add('clayDark', dish);
+  bagCyl(bag, 'candle', 0.038, 0.042, 0.1, 8, x - 0.02, y + 0.1, z + 0.05, 0, 0, 0, '#e2cca2', 0.02);
+  bagCyl(bag, 'candle', 0.004, 0.004, 0.02, 4, x - 0.02, y + 0.16, z + 0.05, 0, 0, 0, '#3b3229', 0.02);
+  for (let i = 0; i < 5; i++) {
+    bagStrut(
+      bag,
+      'drift',
+      new THREE.Vector3(x + 0.1, y + 0.06, z + 0.08),
+      new THREE.Vector3(x + 0.14 + (rng() - 0.5) * 0.05, y + 0.1 + rng() * 0.04, z + 0.06 + (rng() - 0.5) * 0.05),
+      0.012,
+      '#7f7a44',
+      3,
+      0.04
+    );
+  }
+  // A shell and a little clay cup on the same shelf.
+  const sh = shellGeometry(0.7, 460);
+  sh.rotateY(1.2);
+  sh.translate(x + 0.12, y + 0.06, z + 0.04);
+  bag.add('shell', sh);
+
+  return { x: x - 0.02, y: y + 0.16, z: z + 0.05 };
+}
+
+// ---------------------------------------------------------------------------
+// Stone fire pit with a clay oil lamp and a tripod pot
+// ---------------------------------------------------------------------------
+
+function buildHearth(bag, rng) {
+  const fy = SHELTER.floorY;
+  const hx = 18.0;
+  const hz = 4.55;
+  const stoneRng = rngFor(0x11ab);
+
+  // Ring of hearth stones.
+  for (let i = 0; i < 11; i++) {
+    const a = (i / 11) * TAU + 0.2;
+    const r = 0.5 + stoneRng() * 0.07;
+    bag.add(
+      'rock',
+      stoneBlob({
+        detail: 1,
+        sx: randRange(stoneRng, 0.12, 0.2),
+        sy: randRange(stoneRng, 0.1, 0.17),
+        sz: randRange(stoneRng, 0.1, 0.18),
+        seed: 500 + i * 3.7,
+        jag: 1.6,
+        x: hx + Math.cos(a) * r,
+        y: fy + 0.08,
+        z: hz + Math.sin(a) * r,
+        ry: stoneRng() * TAU,
+        color: '#6a6a60',
+        moss: 0.15,
+      })
+    );
+  }
+  // Ash bed and charred wood.
+  bagCyl(bag, 'rock', 0.44, 0.46, 0.03, 14, hx, fy + 0.02, hz, 0, 0, 0, '#2b2b27', 0.02);
+  for (let i = 0; i < 5; i++) {
+    const a = stoneRng() * TAU;
+    bag.add('rock', stoneBlob({ detail: 1, sx: 0.1, sy: 0.05, sz: 0.12, seed: 560 + i * 2.3, jag: 1.4, x: hx + Math.cos(a) * 0.22, y: fy + 0.04, z: hz + Math.sin(a) * 0.2, color: '#1d1d1a' }));
+  }
+  // Crossed driftwood logs.
+  const logA = new THREE.Vector3(hx - 0.3, fy + 0.1, hz - 0.16);
+  const logB = new THREE.Vector3(hx + 0.28, fy + 0.2, hz + 0.2);
+  bagStrut(bag, 'drift', logA, logB, 0.075, '#5f4e3b', 6, 0.06);
+  const logC = new THREE.Vector3(hx - 0.18, fy + 0.12, hz + 0.26);
+  const logD = new THREE.Vector3(hx + 0.22, fy + 0.18, hz - 0.22);
+  bagStrut(bag, 'drift', logC, logD, 0.065, '#63513c', 6, 0.06);
+
+  // Tripod and hanging clay pot.
+  const apex = new THREE.Vector3(hx, fy + 1.18, hz);
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * TAU + 0.5;
+    const foot = new THREE.Vector3(hx + Math.cos(a) * 0.55, fy - 0.01, hz + Math.sin(a) * 0.55);
+    bagStrut(bag, 'drift', foot, apex, 0.03, '#8d7657', 5, 0.05);
+  }
+  bag.add('rope', knotAt(apex.x, apex.y - 0.02, apex.z, 0.055, 0.014));
+  const pot = clayJarGeometry(0.82);
+  pot.scale(1, 0.8, 1);
+  pot.translate(hx, fy + 0.69, hz);
+  bag.add('clay', pot);
+  bagStrut(bag, 'rope', new THREE.Vector3(hx, apex.y - 0.03, hz), new THREE.Vector3(hx, fy + 0.82, hz), 0.01, '#8c744c', 3, 0.04);
+
+  // A small clay oil lamp on the hearth stones, with the fire's glow.
+  const lamp = clayBowlGeometry(0.62, 600);
+  lamp.translate(hx + 0.62, fy + 0.05, hz + 0.22);
+  bag.add('clay', lamp);
+  // Flame cones are separate so they can flicker.
+  bag.add(
+    'ember',
+    new THREE.ConeGeometry(0.07, 0.24, 7)
+      .translate(hx + 0.04, fy + 0.3, hz + 0.02)
+  );
+  bag.add(
+    'ember',
+    new THREE.ConeGeometry(0.05, 0.16, 6)
+      .rotateZ(0.3)
+      .translate(hx - 0.14, fy + 0.24, hz - 0.08)
+  );
+  bag.add(
+    'ember',
+    new THREE.ConeGeometry(0.035, 0.11, 5)
+      .rotateZ(-0.25)
+      .translate(hx + 0.16, fy + 0.2, hz + 0.12)
+  );
+  // Lamp wick flame.
+  bag.add('ember', new THREE.ConeGeometry(0.022, 0.07, 5).translate(hx + 0.62, fy + 0.12, hz + 0.22));
+
+  // A clay bowl and a clay jug beside the fire.
+  bag.add('clayDark', clayBowlGeometry(1.1, 620).translate(hx + 0.48, fy + 0.06, hz - 0.5));
+  const jug = clayJarGeometry(0.72);
+  jug.translate(hx - 0.6, fy + 0.02, hz + 0.52);
+  bag.add('clay', jug);
+
+  // A flat anvil stone for cracking shells.
+  bag.add('rock', stoneBlob({ detail: 1, sx: 0.3, sy: 0.07, sz: 0.24, seed: 640, jag: 1.4, x: 17.1, y: fy + 0.03, z: 4.18, color: '#63645a' }));
+  void rng;
+}
+
+// ---------------------------------------------------------------------------
+// A small candle lantern on a post beside the bridge landing
+// ---------------------------------------------------------------------------
+
+function buildLandingLantern(bag, rng) {
+  // Moved to the south-west ledge edge: the narrow route from the bridge into
+  // the shelter stays clear (no collider here any more either).
+  const x = 15.45;
+  const z = 5.78;
+  const base = LEDGE_Y;
+
+  // Crooked driftwood post, just outside the clear landing rectangle.
+  bagStrut(bag, 'drift', new THREE.Vector3(x, base - 0.03, z), new THREE.Vector3(x + 0.02, base + 1.28, z + 0.02), 0.042, '#97805d', 6, 0.06);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(x - 0.22, base + 1.25, z), new THREE.Vector3(x + 0.03, base + 1.3, z), 0.018, '#a58f62', 4, 0.05);
+  bagStrut(bag, 'rope', new THREE.Vector3(x - 0.2, base + 1.26, z), new THREE.Vector3(x - 0.2, base + 1.11, z), 0.007, '#947a4e', 3, 0.04);
+  const dish = clayBowlGeometry(0.62, 720);
+  dish.translate(x - 0.2, base + 1.1, z);
+  bag.add('clayDark', dish);
+  bagCyl(bag, 'candle', 0.032, 0.036, 0.08, 8, x - 0.2, base + 1.15, z, 0, 0, 0, '#e2cca2', 0.02);
+  // Windbreak: a curved hide half-shell, open towards the bridge.
+  const shield = new THREE.CylinderGeometry(0.088, 0.098, 0.24, 10, 1, true, 0, Math.PI);
+  attachColor(shield, '#8a7350', 0.05);
+  shield.translate(x - 0.2, base + 1.17, z);
+  bag.add('hide', shield);
+  // Little thatch roof to keep the rain off.
+  const cap = new THREE.CylinderGeometry(0.17, 0.19, 0.035, 10, 1, false);
+  attachColor(cap, '#8f7c52', 0.06);
+  cap.rotateZ(0.1);
+  cap.rotateX(0.06);
+  cap.translate(x - 0.2, base + 1.32, z);
+  bag.add('thatch', cap);
+  // Rope wraps on the post.
+  for (let i = 0; i < 3; i++) {
+    const tor = new THREE.TorusGeometry(0.05, 0.01, 3, 8);
+    attachColor(tor, '#93784f', 0.04);
+    tor.rotateX(Math.PI / 2);
+    tor.translate(x + 0.01, base + 1.14 + i * 0.06, z + 0.01);
+    bag.add('rope', tor);
+  }
+  void rng;
+  return { x: x - 0.2, y: base + 1.2, z };
+}
+
+// ---------------------------------------------------------------------------
+// Hanging things: dried fish, herb bundles, shell-and-bamboo chime
+// ---------------------------------------------------------------------------
+
+function fishGeometry(scale = 1) {
+  const geos = [];
+  const body = new THREE.SphereGeometry(0.155 * scale, 10, 8);
+  body.scale(0.26, 1.08, 0.52);
+  attachColor(body, '#a9a18c', 0.04);
+  geos.push(body);
+  const tail = new THREE.ConeGeometry(0.1 * scale, 0.19 * scale, 3);
+  tail.scale(1, 1, 0.22);
+  attachColor(tail, '#8f8875', 0.04);
+  tail.translate(0, 0.19 * scale, 0);
+  geos.push(tail);
+  const fin = new THREE.ConeGeometry(0.045 * scale, 0.1 * scale, 3);
+  fin.scale(1, 1, 0.18);
+  attachColor(fin, '#948d78', 0.04);
+  fin.rotateZ(-0.5);
+  fin.translate(-0.025 * scale, 0.02, 0);
+  geos.push(fin);
+  const merged = mergeGeometries(geos, false);
+  geos.forEach((g) => g.dispose());
+  return merged;
+}
+
+function buildHangingFish(materials, rng) {
+  const fish = [];
+  const spots = [
+    [17.02, 3.62, 10.0, 0.95, 0.32],
+    [17.74, 4.28, 10.18, 0.9, -0.4],
+  ];
+  for (let i = 0; i < spots.length; i++) {
+    const [x, z, y, sc, phase] = spots[i];
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+    const rope = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.007, 0.007, 0.3, 4, 1, false),
+      materials.rope
+    );
+    rope.position.y = -0.15;
+    rope.castShadow = false;
+    group.add(rope);
+    const body = new THREE.Mesh(fishGeometry(sc), materials.fish);
+    body.position.y = -0.42;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    group.add(body);
+    group.userData = { phase, speed: 0.8 + rng() * 0.4 };
+    fish.push(group);
+  }
+  return fish;
+}
+
+function buildHerbBundles(materials, rng) {
+  const bundles = [];
+  const spots = [
+    [16.86, 1.18, 10.0],
+    [17.58, 4.7, 10.24],
+    [19.16, 3.12, 10.5],
+    [18.2, 0.72, 10.26],
+  ];
+  for (let i = 0; i < spots.length; i++) {
+    const [x, z, y] = spots[i];
+    const group = new THREE.Group();
+    group.position.set(x, y, z);
+    const stems = [];
+    const leaves = [];
+    const stemTones = ['#8f8a4e', '#7a753f', '#a39a5e'];
+    for (let s = 0; s < 6; s++) {
+      const a = (s / 6) * TAU + rng() * 0.5;
+      const len = 0.32 + rng() * 0.2;
+      const tip = new THREE.Vector3(Math.cos(a) * 0.09, -len, Math.sin(a) * 0.09);
+      const start = new THREE.Vector3(Math.cos(a) * 0.015, -0.12, Math.sin(a) * 0.015);
+      const stem = strut(start, tip, 0.006, stemTones[s % 3], 3, 0.04);
+      if (stem) stems.push(stem);
+      // leaf blades along the stem
+      for (let l = 0; l < 3; l++) {
+        const t = 0.4 + l * 0.22;
+        const px = lerp(start.x, tip.x, t);
+        const py = lerp(start.y, tip.y, t);
+        const pz = lerp(start.z, tip.z, t);
+        const ang = a + (rng() - 0.5) * 2.4;
+        const reach = 0.09 + rng() * 0.07;
+        const w = 0.025 + rng() * 0.02;
+        const dx = Math.cos(ang) * reach;
+        const dz = Math.sin(ang) * reach;
+        const positions = new Float32Array([
+          px - dz * w, py, pz + dx * w,
+          px + dx * reach, py - 0.06 - rng() * 0.05, pz + dz * reach,
+          px + dz * w, py, pz - dx * w,
+        ]);
+        const uvs = new Float32Array([0.1, 0.1, 0.85, 0.6, 0.15, 0.9]);
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        g.computeVertexNormals();
+        leaves.push(g);
+      }
+    }
+    // Twine binding the bunch.
+    for (let k = 0; k < 3; k++) {
+      const tor = new THREE.TorusGeometry(0.045 - k * 0.005, 0.007, 3, 7);
+      attachColor(tor, '#a08a5c', 0.04);
+      tor.rotateX(Math.PI / 2);
+      tor.translate(0, -0.12 - k * 0.02, 0);
+      stems.push(tor);
+    }
+    const stemMesh = new THREE.Mesh(mergeGeometries(stems.filter(Boolean), false), materials.bamboo);
+    stems.forEach((g) => g.dispose());
+    stemMesh.castShadow = true;
+    group.add(stemMesh);
+    const leafMesh = new THREE.Mesh(mergeGeometries(leaves, false), materials.leaf);
+    leaves.forEach((g) => g.dispose());
+    leafMesh.castShadow = false;
+    group.add(leafMesh);
+    group.userData = { phase: rng() * TAU };
+    bundles.push(group);
+  }
+  return bundles;
+}
+
+function buildChime(materials, rng) {
+  const group = new THREE.Group();
+  group.position.set(16.62, den(16.62) - 0.3, 4.4);
+  const bambooParts = [];
+  const shellParts = [];
+  // Hanger and three hanging tubes with shells.
+  const ring = new THREE.TorusGeometry(0.06, 0.008, 3, 8);
+  attachColor(ring, '#947a4e', 0.04);
+  ring.rotateX(Math.PI / 2);
+  ring.translate(0, 0.02, 0);
+  bambooParts.push(ring);
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * TAU + 0.3;
+    const ox = Math.cos(a) * 0.055;
+    const oz = Math.sin(a) * 0.055;
+    const len = 0.32 + i * 0.09;
+    bambooParts.push(strut(new THREE.Vector3(ox, 0, oz), new THREE.Vector3(ox, -len, oz), 0.006, '#8f7a4e', 3, 0.04));
+    const tube = new THREE.CylinderGeometry(0.014, 0.016, 0.14 + i * 0.03, 6, 1, true);
+    attachColor(tube, i === 0 ? '#a89466' : '#988457', 0.05);
+    tube.translate(ox, -0.2 - i * 0.02, oz);
+    bambooParts.push(tube);
+    const sh = shellGeometry(0.7 - i * 0.1, 700 + i);
+    sh.rotateX(1.2);
+    sh.translate(ox, -len - 0.02, oz);
+    shellParts.push(sh);
+  }
+  const bambooList = bambooParts.filter(Boolean);
+  const bambooMesh = new THREE.Mesh(mergeGeometries(bambooList, false), materials.bamboo);
+  bambooList.forEach((g) => g.dispose());
+  bambooMesh.castShadow = true;
+  group.add(bambooMesh);
+  if (shellParts.length) {
+    const shellMesh = new THREE.Mesh(mergeGeometries(shellParts, false), materials.shell);
+    shellParts.forEach((g) => g.dispose());
+    shellMesh.castShadow = true;
+    group.add(shellMesh);
+  }
+  group.userData = { phase: rng() * TAU };
+  return group;
+}
+
+// ---------------------------------------------------------------------------
+// The bamboo raft in the swell below, and the rope ladder up the rock
+// ---------------------------------------------------------------------------
+
+function buildRaft(materials, rng) {
+  const group = new THREE.Group();
+  group.position.set(12.0, 0.07, 8.2);
+
+  const bambooGeos = [];
+  const ropeGeos = [];
+  const logCount = 9;
+  for (let i = 0; i < logCount; i++) {
+    const x = -0.52 + (i / (logCount - 1)) * 1.04;
+    const len = 2.45 + (rng() - 0.5) * 0.3;
+    const r = 0.062 + (rng() - 0.5) * 0.016;
+    const log = new THREE.CylinderGeometry(r, r * 0.94, len, 6, 1, false);
+    attachColor(log, i % 3 === 0 ? '#a38f60' : '#b29c6c', 0.05);
+    log.rotateX(Math.PI / 2);
+    log.rotateY((rng() - 0.5) * 0.05);
+    log.translate(x, (rng() - 0.5) * 0.035, (rng() - 0.5) * 0.12);
+    bambooGeos.push(log);
+  }
+  // Cross battens over the logs.
+  for (const z of [-0.88, 0, 0.88]) {
+    const batten = new THREE.CylinderGeometry(0.034, 0.034, 1.16, 5, 1, false);
+    attachColor(batten, '#a99264', 0.05);
+    batten.rotateZ(Math.PI / 2);
+    batten.translate(0, 0.088, z);
+    bambooGeos.push(batten);
+  }
+  // Lashings.
+  for (const z of [-0.9, 0.9]) {
+    for (let k = 0; k < 5; k++) {
+      const tor = new THREE.TorusGeometry(0.078, 0.012, 5, 10);
+      attachColor(tor, '#8d764c', 0.04);
+      tor.rotateY(Math.PI / 2);
+      tor.translate(-0.5 + k * 0.25, 0.07, z);
+      ropeGeos.push(tor);
+    }
+    const band = new THREE.CylinderGeometry(0.016, 0.016, 1.16, 4, 1, true);
+    attachColor(band, '#8d764c', 0.04);
+    band.rotateZ(Math.PI / 2);
+    band.translate(0, 0.09, z);
+    ropeGeos.push(band);
+  }
+
+  const bambooMesh = new THREE.Mesh(mergeGeometries(bambooGeos, false), materials.bamboo);
+  bambooGeos.forEach((g) => g.dispose());
+  bambooMesh.castShadow = true;
+  bambooMesh.receiveShadow = true;
+  group.add(bambooMesh);
+
+  // A mast with a furled banana-leaf sail, lashed with rope.
+  const mast = new THREE.Group();
+  mast.position.set(0, 0.1, 0.3);
+  const mastStick = new THREE.CylinderGeometry(0.032, 0.045, 2.15, 6, 1, false);
+  attachColor(mastStick, '#b19a67', 0.05);
+  const mastMesh = new THREE.Mesh(mastStick, materials.bamboo);
+  mastMesh.position.y = 1.05;
+  mastMesh.castShadow = true;
+  mast.add(mastMesh);
+  const yard = new THREE.CylinderGeometry(0.022, 0.022, 1.25, 5, 1, false);
+  attachColor(yard, '#a08a5f', 0.05);
+  yard.rotateZ(Math.PI / 2);
+  yard.translate(0, 1.75, 0);
+  const yardMesh = new THREE.Mesh(yard, materials.bamboo);
+  mast.add(yardMesh);
+  // Furled leaf sail bundle.
+  const sail = new THREE.CylinderGeometry(0.055, 0.085, 1.1, 7, 1, false);
+  attachColor(sail, '#9c8a54', 0.09);
+  sail.translate(0, 1.18, 0.03);
+  const sailMesh = new THREE.Mesh(sail, materials.thatch);
+  sailMesh.castShadow = true;
+  mast.add(sailMesh);
+  // Stays and the rope wrapping the mast foot.
+  const mastRope = [];
+  for (const [ex, ez] of [
+    [-0.5, -1.0],
+    [0.5, -1.0],
+    [0.05, 1.1],
+  ]) {
+    mastRope.push(strut(new THREE.Vector3(0, 2.02, 0), new THREE.Vector3(ex, -0.05, ez), 0.007, '#8d764c', 3, 0.04));
+  }
+  for (let k = 0; k < 3; k++) {
+    const tor = new THREE.TorusGeometry(0.055, 0.009, 3, 8);
+    attachColor(tor, '#8d764c', 0.04);
+    tor.rotateX(Math.PI / 2);
+    tor.translate(0, 0.03 + k * 0.018, 0);
+    mastRope.push(tor);
+  }
+  const mastRopeList = mastRope.filter(Boolean);
+  const mastRopeMesh = new THREE.Mesh(mergeGeometries(mastRopeList, false), materials.rope);
+  mastRopeList.forEach((g) => g.dispose());
+  mast.add(mastRopeMesh);
+  group.add(mast);
+
+  // An oar/paddle tied along one side.
+  const paddleGeos = [];
+  const shaft = new THREE.CylinderGeometry(0.018, 0.02, 1.7, 5, 1, false);
+  attachColor(shaft, '#9a825c', 0.05);
+  shaft.rotateX(Math.PI / 2);
+  shaft.rotateY(0.35);
+  shaft.translate(0.62, 0.1, 0.12);
+  paddleGeos.push(shaft);
+  const blade = new THREE.BoxGeometry(0.15, 0.02, 0.42);
+  attachColor(blade, '#8f7856', 0.05);
+  blade.rotateY(0.35);
+  blade.translate(0.92, 0.1, -0.6);
+  paddleGeos.push(blade);
+  const paddleMesh = new THREE.Mesh(mergeGeometries(paddleGeos, false), materials.drift);
+  paddleGeos.forEach((g) => g.dispose());
+  paddleMesh.castShadow = true;
+  group.add(paddleMesh);
+
+  return { group, mast, baseY: group.position.y };
+}
+
+function buildRopeLadder(materials, rng) {
+  const group = new THREE.Group();
+  const top = new THREE.Vector3(15.62, LEDGE_Y - 0.08, 5.28);
+  const bottom = new THREE.Vector3(14.05, 0.42, 7.05);
+  const ropeGeos = [];
+  const rungGeos = [];
+  const left = [];
+  const right = [];
+  const steps = 8;
+  for (let k = 0; k <= steps; k++) {
+    const t = k / steps;
+    const p = new THREE.Vector3().lerpVectors(top, bottom, t);
+    const bow = Math.sin(t * Math.PI);
+    p.x += bow * 0.3 + Math.sin(t * 6.1) * 0.03;
+    p.z -= bow * 0.2 + Math.sin(t * 4.7 + 1.2) * 0.03;
+    left.push(new THREE.Vector3(p.x + 0.19, p.y, p.z));
+    right.push(new THREE.Vector3(p.x - 0.19, p.y, p.z));
+  }
+  for (const side of [left, right]) {
+    const tubeGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(side), 22, 0.02, 4, false);
+    attachColor(tubeGeo, '#8d764c', 0.04);
+    ropeGeos.push(tubeGeo);
+  }
+  // Hanging rungs, unevenly spaced and rotated.
+  const rungCount = 21;
+  for (let r = 0; r < rungCount; r++) {
+    const t = 0.03 + (r / (rungCount - 1)) * 0.94;
+    const a = samplePolyline(left, t);
+    const b = samplePolyline(right, t);
+    const jitter = new THREE.Vector3(0, 0, (rng() - 0.5) * 0.05);
+    const aa = a.clone().add(jitter);
+    const bb = b.clone().add(jitter);
+    const rung = strut(aa, bb, 0.016, r === 5 ? '#7d6b4e' : '#96805c', 4, 0.05);
+    if (rung) rungGeos.push(rung);
+    if (r % 2 === 0) {
+      const tor = new THREE.TorusGeometry(0.026, 0.009, 3, 6);
+      attachColor(tor, '#8d764c', 0.04);
+      tor.rotateY(Math.PI / 2);
+      tor.translate(bb.x, bb.y, bb.z);
+      ropeGeos.push(tor);
+    }
+  }
+  // Top ties into the rock and a peg lashed at the rim.
+  const pegA = new THREE.Vector3(15.86, LEDGE_Y + 0.04, 5.34);
+  const pegB = new THREE.Vector3(15.42, LEDGE_Y + 0.04, 5.18);
+  rungGeos.push(strut(pegA, pegB, 0.028, '#8a7454', 5, 0.05));
+  for (const side of [left[0], right[0]]) {
+    ropeGeos.push(strut(side, new THREE.Vector3(side.x + 0.16, side.y + 0.02, side.z + 0.06), 0.018, '#8d764c', 4, 0.04));
+  }
+  // A heavy knot where the ladder hangs free above the tide.
+  const knot = new THREE.TorusGeometry(0.055, 0.018, 4, 9);
+  attachColor(knot, '#806b47', 0.04);
+  knot.rotateX(0.8);
+  knot.translate(bottom.x + 0.1, bottom.y + 0.12, bottom.z - 0.05);
+  ropeGeos.push(knot);
+
+  const ropeList = ropeGeos.filter(Boolean);
+  const ropeMesh = new THREE.Mesh(mergeGeometries(ropeList, false), materials.rope);
+  ropeList.forEach((g) => g.dispose());
+  ropeMesh.castShadow = true;
+  group.add(ropeMesh);
+  const rungList = rungGeos.filter(Boolean);
+  const rungMesh = new THREE.Mesh(mergeGeometries(rungList, false), materials.bamboo);
+  rungList.forEach((g) => g.dispose());
+  rungMesh.castShadow = true;
+  group.add(rungMesh);
+  return group;
+}
+
+/** Sample a polyline of Vector3 points at t in [0,1]. */
+function samplePolyline(points, t) {
+  const f = clamp(t, 0, 1) * (points.length - 1);
+  const i = Math.floor(f);
+  const j = Math.min(points.length - 1, i + 1);
+  return new THREE.Vector3().lerpVectors(points[i], points[j], f - i);
+}
+
+// ---------------------------------------------------------------------------
+// Mossy vines over the overhang, ferns in every crack
+// ---------------------------------------------------------------------------
+
+function buildVines(materials, rng) {
+  const vines = [];
+  const spots = [
+    { x: 18.62, y: 13.1, z: 3.1, len: 3.7 },
+    { x: 18.95, y: 11.9, z: 3.12, len: 2.7 },
+    { x: 19.55, y: 10.2, z: 2.05, len: 2.2 },
+    { x: 18.95, y: 14.4, z: 3.6, len: 3.0 },
+    { x: 19.52, y: 9.9, z: 2.6, len: 1.8 },
+    { x: 19.25, y: 10.4, z: 4.4, len: 2.0 },
+  ];
+  for (let v = 0; v < spots.length; v++) {
+    const sp = spots[v];
+    const phase = rng() * TAU;
+    const group = new THREE.Group();
+    group.position.set(sp.x, sp.y, sp.z);
+    const pts = [new THREE.Vector3(0, 0, 0)];
+    const segs = 7;
+    for (let k = 1; k <= segs; k++) {
+      const t = k / segs;
+      pts.push(
+        new THREE.Vector3(
+          Math.sin(k * 1.7 + phase) * 0.13 * t + Math.sin(t * 4.2) * 0.06,
+          -sp.len * t,
+          Math.cos(k * 1.3 + phase) * 0.11 * t
+        )
+      );
+    }
+    const curve = new THREE.CatmullRomCurve3(pts);
+    const tube = new THREE.TubeGeometry(curve, 16, 0.012 + 0.004 * ((v + 1) % 3), 4, false);
+    attachColor(tube, '#4c5a34', 0.06);
+    const stemMesh = new THREE.Mesh(tube, materials.vine);
+    stemMesh.castShadow = true;
+    group.add(stemMesh);
+
+    const leafGeos = [];
+    const leafCount = 11;
+    for (let k = 0; k < leafCount; k++) {
+      const t = 0.08 + (k / leafCount) * 0.88;
+      const p = curve.getPoint(t);
+      const ang = phase + k * 1.9;
+      const reach = 0.09 + rng() * 0.08;
+      const w = 0.03 + rng() * 0.025;
+      const dx = Math.cos(ang) * reach;
+      const dz = Math.sin(ang) * reach;
+      const dy = -0.03 - rng() * 0.05;
+      const positions = new Float32Array([
+        p.x - dz * w, p.y, p.z + dx * w,
+        p.x + dx, p.y + dy, p.z + dz,
+        p.x + dz * w, p.y - 0.01, p.z - dx * w,
+      ]);
+      const uvs = new Float32Array([0.08, 0.1, 0.9, 0.6, 0.1, 0.9]);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      g.computeVertexNormals();
+      leafGeos.push(g);
+    }
+    const leafMesh = new THREE.Mesh(mergeGeometries(leafGeos, false), materials.leaf);
+    leafGeos.forEach((g) => g.dispose());
+    group.add(leafMesh);
+    group.userData = { phase };
+    vines.push(group);
+  }
+  return vines;
+}
+
+function buildFerns(materials) {
+  const rng = rngFor(0x2f87);
+  const planeGeo = new THREE.PlaneGeometry(0.72, 1.05);
+  planeGeo.translate(0, 0.525, 0);
+  const crossGeo = planeGeo.clone();
+  crossGeo.rotateY(Math.PI / 2);
+  const geo = mergeGeometries([planeGeo, crossGeo], false);
+  planeGeo.dispose();
+  crossGeo.dispose();
+  const clumps = [
+    [15.12, LEDGE_Y + 0.01, 5.42, 6],
+    [15.92, LEDGE_Y + 0.01, 0.4, 5],
+    [19.42, LEDGE_Y + 0.01, 6.0, 6],
+    [20.06, LEDGE_Y + 0.02, 4.86, 5],
+    [20.16, LEDGE_Y + 0.02, 1.02, 4],
+    [17.18, LEDGE_Y + 0.02, 6.06, 4],
+    [21.0, LEDGE_Y + 0.03, 6.16, 4],
+    [19.68, LEDGE_Y + 0.02, 3.36, 3],
+    [19.9, LEDGE_Y + 0.02, 5.6, 3],
+    // Crack ferns at rock/deck junctions only (no floating shelves).
+    [17.55, LEDGE_Y + 0.02, 6.35, 3],
+    [20.35, LEDGE_Y + 0.02, 5.45, 3],
+    [15.62, LEDGE_Y + 0.02, 4.92, 3],
+  ];
+  const total = clumps.reduce((sum, c) => sum + c[3], 0);
+  const mesh = new THREE.InstancedMesh(geo, materials.fern, total);
+  mesh.name = 'refuge-ferns';
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+  const dummy = new THREE.Object3D();
+  let idx = 0;
+  for (const [cx, cy, cz, count] of clumps) {
+    for (let i = 0; i < count; i++) {
+      const a = rng() * TAU;
+      const r = rng() * 0.3;
+      dummy.position.set(cx + Math.cos(a) * r, cy, cz + Math.sin(a) * r);
+      dummy.rotation.set((rng() - 0.5) * 0.5, rng() * TAU, (rng() - 0.5) * 0.35);
+      dummy.scale.setScalar(0.45 + rng() * 0.5);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(idx++, dummy.matrix);
+    }
+  }
+  mesh.instanceMatrix.needsUpdate = true;
+  return mesh;
+}
+
+// ---------------------------------------------------------------------------
+// Little homemade flames and their lights
+// ---------------------------------------------------------------------------
+
+function createFlame(materials, position, rng, { scale = 1, color = '#ffb066', intensity = 5.4, distance = 6.5 } = {}) {
+  const group = new THREE.Group();
+  group.position.copy(position);
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.028 * scale, 0.105 * scale, 7), materials.ember);
+  flame.position.y = 0.025 * scale;
+  flame.castShadow = false;
+  group.add(flame);
+  const haloMat = materials.lanternGlow.clone();
+  haloMat.opacity = 0.28 * scale;
+  const halo = new THREE.Sprite(haloMat);
+  halo.scale.setScalar(0.55 * scale);
+  halo.position.y = 0.02 * scale;
+  group.add(halo);
+  const light = new THREE.PointLight(color, intensity, distance, 2);
+  light.position.y = 0.05 * scale;
+  group.add(light);
+  return { group, flame, halo, light, baseIntensity: intensity, scale, phase: rng() * TAU };
+}
+
+// ---------------------------------------------------------------------------
+// Boulder life: ivy, moss, ferns and small flowers in the cracks
+// ---------------------------------------------------------------------------
+
+/** A tiny tuft of leaves (three crossed blades) for vines and grass pockets. */
+function addLeafTuft(bag, x, y, z, rng, scale = 1, tintHex = '#7f8d4a') {
+  const w = 0.03 * scale;
+  const h = 0.1 * scale;
+  for (let k = 0; k < 3; k++) {
+    const a = rng() * TAU;
+    const dx = Math.cos(a) * w;
+    const dz = Math.sin(a) * w;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute([x - dx, y, z - dz, x + dz * 0.8, y + h * (0.7 + rng() * 0.5), z - dx * 0.8, x + dx, y + 0.005, z + dz], 3)
+    );
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute([0.08, 0.1, 0.9, 0.6, 0.1, 0.9], 2));
+    geo.computeVertexNormals();
+    attachColor(geo, tintHex, 0.08);
+    bag.add('leaf', geo);
+  }
+}
+
+/** A few tiny white or rust flowers on short stems. */
+function addFlowerCluster(bag, x, y, z, rng, palette = 'white', count = 3) {
+  const petalMat = palette === 'rust' ? 'clay' : 'shell';
+  const petalColor = palette === 'rust' ? '#c06a40' : '#f0ead8';
+  for (let i = 0; i < count; i++) {
+    const a = rng() * TAU;
+    const r = rng() * 0.09;
+    const fx = x + Math.cos(a) * r;
+    const fz = z + Math.sin(a) * r;
+    const fy = y + rng() * 0.015;
+    const h = 0.055 + rng() * 0.05;
+    bagStrut(bag, 'bamboo', new THREE.Vector3(fx, fy, fz), new THREE.Vector3(fx, fy + h, fz), 0.0026, '#7d7a45', 3, 0.04);
+    const top = new THREE.Vector3(fx, fy + h, fz);
+    // Four low, rounded petals so the little blossom reads from a standing eye line.
+    for (let k = 0; k < 4; k++) {
+      const ang = (k / 4) * TAU + rng() * 0.45;
+      const ca = Math.cos(ang) * 0.032;
+      const sa = Math.sin(ang) * 0.032;
+      const ax = top.x - ca * 0.55;
+      const ay = top.y + 0.004;
+      const az = top.z - sa * 0.55;
+      const bx = top.x + ca * 0.06;
+      const by = top.y + 0.02 + rng() * 0.006;
+      const bz = top.z + sa * 0.06;
+      const cx = top.x + ca;
+      const cy = top.y + 0.003;
+      const cz = top.z + sa;
+      // Front and back so the thin petal is visible from every side.
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute([ax, ay, az, bx, by, bz, cx, cy, cz, ax, ay, az, cx, cy, cz, bx, by, bz], 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute([0.1, 0.1, 0.9, 0.55, 0.1, 0.9, 0.1, 0.1, 0.1, 0.9, 0.9, 0.55], 2));
+      geo.computeVertexNormals();
+      attachColor(geo, petalColor, 0.04);
+      bag.add(petalMat, geo);
+    }
+    // Rust pollen centre, a tiny upright cross.
+    for (let k = 0; k < 2; k++) {
+      const ang = (k * Math.PI) / 2;
+      const dx = Math.cos(ang) * 0.01;
+      const dz = Math.sin(ang) * 0.01;
+      const c = new THREE.BufferGeometry();
+      c.setAttribute(
+        'position',
+        new THREE.Float32BufferAttribute(
+          [top.x - dx, top.y + 0.025, top.z - dz, top.x, top.y + 0.04, top.z, top.x + dx, top.y + 0.025, top.z + dz, top.x - dx, top.y + 0.025, top.z - dz, top.x + dx, top.y + 0.025, top.z + dz, top.x, top.y + 0.04, top.z],
+          3
+        )
+      );
+      c.setAttribute('uv', new THREE.Float32BufferAttribute([0.1, 0.1, 0.5, 0.5, 0.9, 0.9, 0.1, 0.1, 0.9, 0.9, 0.5, 0.5], 2));
+      c.computeVertexNormals();
+      attachColor(c, '#8a6b2e', 0.05);
+      bag.add('clayDark', c);
+    }
+  }
+}
+
+/** A small stone-rimmed planter pocket with soil, grass and flowers. */
+function addPlanterPocket(bag, x, y, z, rng, palette = 'white') {
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * TAU + 0.3 + rng() * 0.2;
+    bag.add(
+      'rock',
+      stoneBlob({
+        detail: 0,
+        sx: 0.055 + rng() * 0.02,
+        sy: 0.04,
+        sz: 0.05,
+        seed: 2000 + x * 10 + i,
+        jag: 1.7,
+        x: x + Math.cos(a) * 0.12,
+        y: y + 0.02,
+        z: z + Math.sin(a) * 0.12,
+        ry: rng() * TAU,
+        color: '#63645a',
+        moss: 0.45,
+      })
+    );
+  }
+  bagCyl(bag, 'clayDark', 0.095, 0.08, 0.03, 8, x, y + 0.015, z, 0, 0, 0, '#3f3226', 0.06);
+  for (let i = 0; i < 4; i++) {
+    const a = rng() * TAU;
+    addLeafTuft(bag, x + Math.cos(a) * 0.05, y + 0.025, z + Math.sin(a) * 0.05, rng, 0.65 + rng() * 0.35, '#8d8a4a');
+  }
+  addFlowerCluster(bag, x, y + 0.03, z, rng, palette, 3);
+}
+
+/** Surface frame on the boulder face at (t, a): point, outward normal, tangents. */
+function boulderFrame(t, a, out = 0.02) {
+  const p = boulderSurfacePoint(t, a, out);
+  const pt = boulderSurfacePoint(Math.min(0.995, t + 0.012), a, out);
+  const pa = boulderSurfacePoint(t, a + 0.06, out);
+  const prof = sampleBoulderProfile(t);
+  const t1 = pt.clone().sub(p).normalize();
+  const t2 = pa.clone().sub(p).normalize();
+  const n = new THREE.Vector3().crossVectors(t2, t1).normalize();
+  if (n.x * (p.x - prof.cx) + n.z * (p.z - prof.cz) < 0) n.negate();
+  t1.addScaledVector(n, -t1.dot(n)).normalize();
+  t2.crossVectors(n, t1).normalize();
+  return { p, n, t1, t2 };
+}
+
+/** A thin, irregular lichen/moss crust that conforms to the rock face. */
+function addLichenPatch(bag, t, a, size, seed, mat, colors) {
+  const rng = rngFor(seed);
+  const fr = boulderFrame(t, a, 0.018);
+  const n = 11;
+  const verts = [];
+  const cols = [];
+  const center = fr.p.clone().addScaledVector(fr.n, 0.01);
+  verts.push(center.x, center.y, center.z);
+  const c0 = tint(colors[2] || colors[1], 0.95 + rng() * 0.12);
+  cols.push(c0[0], c0[1], c0[2]);
+  for (let i = 0; i < n; i++) {
+    const ang = (i / n) * TAU + rng() * 0.12;
+    const rad = size * (0.58 + hash(i * 3.7 + seed) * 0.4);
+    const p = fr.p
+      .clone()
+      .addScaledVector(fr.t1, Math.cos(ang) * rad)
+      .addScaledVector(fr.t2, Math.sin(ang) * rad)
+      .addScaledVector(fr.n, 0.004 + hash(i * 7.1 + seed) * 0.014);
+    // Darker rim so the crust blends into the rock instead of reading as a plate.
+    const c = tint(colors[(i + ((seed * 3) | 0)) % colors.length], 0.45 + hash(i * 2.3 + seed) * 0.25);
+    verts.push(p.x, p.y, p.z);
+    cols.push(c[0], c[1], c[2]);
+  }
+  const idx = [];
+  const e1 = new THREE.Vector3();
+  const e2 = new THREE.Vector3();
+  const cr = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    const j = 1 + ((i + 1) % n);
+    e1.set(verts[(1 + i) * 3] - center.x, verts[(1 + i) * 3 + 1] - center.y, verts[(1 + i) * 3 + 2] - center.z);
+    e2.set(verts[j * 3] - center.x, verts[j * 3 + 1] - center.y, verts[j * 3 + 2] - center.z);
+    cr.crossVectors(e1, e2);
+    // Single outward-facing winding: duplicated faces would cancel the normals
+    // and leave the crust lit only by ambient light (pale blue plates).
+    if (cr.dot(fr.n) >= 0) idx.push(0, 1 + i, j);
+    else idx.push(0, j, 1 + i);
+  }
+  const uv = [];
+  for (let i = 0; i <= n; i++) uv.push((i % 3) * 0.31, (i % 2) * 0.47);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  bag.add(mat, geo);
+}
+
+/** A small ivy leaf card lying against the rock, textured with the leaf atlas. */
+function addIvyLeafCard(bag, p, n, t1, t2, rng, size, tintHex) {
+  const ang = rng() * TAU;
+  const dir1 = t1.clone().multiplyScalar(Math.cos(ang)).addScaledVector(t2, Math.sin(ang));
+  const dir2 = t2.clone().multiplyScalar(Math.cos(ang)).addScaledVector(t1, -Math.sin(ang));
+  const base = p.clone().addScaledVector(n, 0.018);
+  const side = dir2.multiplyScalar(size * 0.5);
+  const stem = base.clone().addScaledVector(dir1, size * 0.24);
+  const tip = stem.clone().addScaledVector(dir1, size * 0.62).addScaledVector(n, size * 0.2);
+  const l = stem.clone().sub(side);
+  const r = stem.clone().add(side);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([l.x, l.y, l.z, tip.x, tip.y, tip.z, r.x, r.y, r.z], 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute([0.12, 0.15, 0.5, 0.9, 0.88, 0.15], 2));
+  g.computeVertexNormals();
+  attachColor(g, tintHex, 0.08);
+  bag.add('leaf', g);
+}
+
+/** Ivy running down and around the boulder, with leaf cards along the stem. */
+function addIvyPlant(bag, t0, a0, rng, { segments = 5, drop = 0.14, wander = 0.3, leaves = 14, thick = 0.027 } = {}) {
+  const tEnd = Math.max(0.05, t0 - drop);
+  const aEnd = a0 + wander;
+  const pts = [];
+  const frames = [];
+  for (let i = 0; i <= segments; i++) {
+    const u = i / segments;
+    const t = lerp(t0, tEnd, u) + Math.sin(u * Math.PI * 2.1 + rng()) * 0.004;
+    const a = lerp(a0, aEnd, u) + Math.sin(u * Math.PI * 3) * 0.03;
+    const p = boulderSurfacePoint(t, a, 0.035 + u * 0.05);
+    pts.push(p);
+    frames.push(boulderFrame(t, a, 0.05));
+  }
+  bag.add('vine', vineTube(pts, thick, 16, 4));
+  const curve = new THREE.CatmullRomCurve3(pts);
+  for (let i = 0; i < leaves; i++) {
+    const u = 0.05 + (i / leaves) * 0.92;
+    const p = curve.getPoint(u);
+    const f = frames[Math.min(frames.length - 1, Math.round(u * segments))];
+    const tintHex = i % 4 === 0 ? '#5c6c3a' : i % 4 === 1 ? '#748348' : i % 4 === 2 ? '#85924f' : '#657240';
+    addIvyLeafCard(bag, p, f.n, f.t1, f.t2, rng, 0.085 + rng() * 0.05, tintHex);
+  }
+  // A short side branch makes the run read as a patch, not a single wire.
+  const branchU = 0.35 + rng() * 0.25;
+  const bt = lerp(t0, tEnd, branchU);
+  const ba = lerp(a0, aEnd, branchU) - wander * 0.55;
+  const branchPts = [];
+  for (let i = 0; i <= 2; i++) {
+    const u = i / 2;
+    branchPts.push(boulderSurfacePoint(lerp(bt, bt - drop * 0.3, u), ba + u * 0.12, 0.05));
+  }
+  bag.add('vine', vineTube(branchPts, thick * 0.6, 8, 4));
+  const bf = boulderFrame(bt - drop * 0.15, ba + 0.06, 0.06);
+  for (let i = 0; i < 4; i++) {
+    const p = branchPts[1].clone().lerp(branchPts[2], i / 3.5);
+    addIvyLeafCard(bag, p, bf.n, bf.t1, bf.t2, rng, 0.08 + rng() * 0.04, i % 2 ? '#6b7a45' : '#7f8c4c');
+  }
+}
+
+/** Hanging ivy off the terrace edge with leaf cards down the stem. */
+function addHangingIvy(bag, x, y, z, len, rng) {
+  const pts = [
+    new THREE.Vector3(x, y + 0.03, z),
+    new THREE.Vector3(x + (rng() - 0.5) * 0.1, y - len * 0.33, z + (rng() - 0.5) * 0.1),
+    new THREE.Vector3(x + (rng() - 0.5) * 0.16, y - len * 0.68, z + (rng() - 0.5) * 0.16),
+    new THREE.Vector3(x + (rng() - 0.5) * 0.12, y - len, z + (rng() - 0.5) * 0.12),
+  ];
+  bag.add('vine', vineTube(pts, 0.014, 12, 4));
+  const curve = new THREE.CatmullRomCurve3(pts);
+  const count = Math.max(4, Math.round(len * 7));
+  for (let i = 0; i < count; i++) {
+    const u = 0.08 + (i / count) * 0.86;
+    const p = curve.getPoint(u);
+    const ang = rng() * TAU;
+    const side = new THREE.Vector3(Math.cos(ang), 0, Math.sin(ang)).multiplyScalar(0.05 + rng() * 0.028);
+    const tip = p.clone().add(new THREE.Vector3(side.x * 0.4, 0.03, side.z * 0.4));
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([p.x - side.x, p.y, p.z - side.z, tip.x, tip.y + 0.02, tip.z, p.x + side.x, p.y + 0.01, p.z + side.z], 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute([0.12, 0.15, 0.5, 0.85, 0.88, 0.15], 2));
+    g.computeVertexNormals();
+    attachColor(g, i % 3 === 0 ? '#55643a' : i % 3 === 1 ? '#6b7a45' : '#7f8c4d', 0.1);
+    bag.add('leaf', g);
+  }
+}
+
+/** Ivy, moss, fern shelves and flower pockets on the bare boulder and edges. */
+function buildBoulderLife(bag) {
+  const rng = rngFor(0x6c21);
+
+  // Ivy running down and around the west / north-west face, visible from the
+  // bridge: stems follow the rock and carry leaf cards instead of tufts.
+  const ivySpots = [
+    [0.48, Math.PI * 1.02],
+    [0.55, Math.PI * 0.94],
+    [0.6, Math.PI * 1.1],
+    [0.66, Math.PI * 1.0],
+    [0.72, Math.PI * 0.9],
+    [0.78, Math.PI * 1.06],
+    [0.82, Math.PI * 0.95],
+    [0.62, Math.PI * 1.18],
+    [0.86, Math.PI * 1.02],
+    [0.52, Math.PI * 0.86],
+    [0.45, Math.PI * 1.06],
+    [0.83, Math.PI * 0.87],
+  ];
+  for (let i = 0; i < ivySpots.length; i++) {
+    addIvyPlant(bag, ivySpots[i][0], ivySpots[i][1], rng, {
+      segments: 5 + (i % 2),
+      drop: 0.12 + rng() * 0.1,
+      wander: (rng() - 0.5) * 1.4,
+      leaves: 14 + (i % 4) * 3,
+      thick: 0.026 + rng() * 0.007,
+    });
+  }
+  // A couple of ivy strands spilling over the cave-mouth / terrace edge.
+  addIvyPlant(bag, 0.56, 1.62, rng, { segments: 5, drop: 0.09, wander: 0.4, leaves: 10, thick: 0.02 });
+  addIvyPlant(bag, 0.6, 1.18, rng, { segments: 4, drop: 0.08, wander: -0.35, leaves: 8, thick: 0.019 });
+
+  // Hanging ivy off the widened terrace edge, visible from the bridge.
+  for (const [x, z, len] of [
+    [17.35, 10.9, 1.5],
+    [18.5, 10.92, 2.1],
+    [19.7, 10.92, 1.2],
+    [20.95, 9.42, 1.8],
+  ]) {
+    addHangingIvy(bag, x, TOP_Y - 0.04, z, len, rng);
+  }
+
+  // Lichen and moss crusts: thin irregular patches that follow the rock, in
+  // several muted greens; no raised pads or floating discs.
+  const lichenPatches = [
+    [0.44, Math.PI * 1.01, 0.42, 'moss', ['#39452a', '#57663e', '#6c7c50']],
+    [0.5, Math.PI * 0.9, 0.3, 'rock', ['#575b4d', '#6c705f', '#7e8271']],
+    [0.56, Math.PI * 1.12, 0.36, 'moss', ['#3a462b', '#58673e', '#6d7d50']],
+    [0.62, Math.PI * 1.02, 0.5, 'moss', ['#384429', '#55643d', '#6a7a4e']],
+    [0.68, Math.PI * 0.92, 0.28, 'rock', ['#545848', '#696d5c', '#7b7f6e']],
+    [0.72, Math.PI * 1.08, 0.44, 'moss', ['#39452a', '#57663e', '#6c7c50']],
+    [0.78, Math.PI * 1.0, 0.34, 'moss', ['#3b472c', '#596840', '#6e7e51']],
+    [0.83, Math.PI * 0.95, 0.46, 'rock', ['#575b4d', '#6c705f', '#7e8271']],
+    [0.88, Math.PI * 1.04, 0.28, 'moss', ['#3b472c', '#596840', '#6e7e51']],
+    [0.47, Math.PI * 0.84, 0.26, 'moss', ['#3a462b', '#58673e', '#6d7d50']],
+    [0.59, Math.PI * 1.2, 0.3, 'rock', ['#545848', '#696d5c', '#7b7f6e']],
+    [0.65, Math.PI * 0.86, 0.24, 'moss', ['#3b472c', '#596840', '#6e7e51']],
+    [0.75, Math.PI * 1.16, 0.3, 'moss', ['#39452a', '#57663e', '#6c7c50']],
+    [0.9, Math.PI * 0.98, 0.22, 'rock', ['#575b4d', '#6c705f', '#7e8271']],
+  ];
+  for (let i = 0; i < lichenPatches.length; i++) {
+    const [t, a, size, mat, colors] = lichenPatches[i];
+    addLichenPatch(bag, t, a, size, 2400 + i * 7.3, mat, colors);
+  }
+
+  // Soil pockets on the terrace / balcony edges: a little grass and a few
+  // realistically scaled flowers; ferns stay down in the lower rock cracks.
+  addPlanterPocket(bag, 17.4, TOP_Y, 10.72, rng, 'white');
+  addPlanterPocket(bag, 19.95, TOP_Y, 10.76, rng, 'rust');
+  addPlanterPocket(bag, 22.5, MID_Y, 7.12, rng, 'white');
+  // A driftwood trough planter on the seaward rail.
+  bag.add('drift', box(0.66, 0.16, 0.2, 19.1, TOP_Y + 0.08, 10.74, 0, 0.03, 0, '#9a8360', 0.05));
+  bag.add('clayDark', box(0.56, 0.02, 0.14, 19.1, TOP_Y + 0.16, 10.74, 0, 0.03, 0, '#3f3226', 0.05));
+  addFlowerCluster(bag, 19.1, TOP_Y + 0.17, 10.74, rng, 'white', 3);
+  addLeafTuft(bag, 18.92, TOP_Y + 0.17, 10.74, rng, 0.8, '#8d8a4a');
+  addLeafTuft(bag, 19.28, TOP_Y + 0.17, 10.74, rng, 0.7, '#7a844a');
+}
+
+// ---------------------------------------------------------------------------
+// Expanded refuge: south rock shelf, mid nook, top terrace, stairs and cave
+// ---------------------------------------------------------------------------
+// The island shelf now has a southern lobe at the same 7.75 walk height. From
+// it a lashed bamboo stair climbs east to the mid sitting nook (9.35), the
+// nook opens onto a balcony in front of the cave (also 9.35), and a switchback
+// stair tower on the south-east climbs to the exposed top terrace (11.30).
+// ---------------------------------------------------------------------------
+
+/** A new, irregular rock lobe south of the original ledge. */
+function buildSouthShelf(bag) {
+  const rng = rngFor(0x51a7);
+  const segs = 48;
+  const rings = 9;
+  const positions = [];
+  const uvs = [];
+  const colors = [];
+  const topRings = [];
+
+  const point = (a, t) => {
+    const n = fbm2(Math.cos(a) * 2.3 + 9.1, Math.sin(a) * 2.3 - 4.7, 3);
+    const ragged = 1 + (n - 0.5) * 0.24 + Math.sin(a * 5 + 2.2) * 0.03 + Math.sin(a * 12 - 0.6) * 0.014;
+    const edge = t > 0.86 ? (t - 0.86) / 0.14 : 0;
+    const rr = t * ragged;
+    return new THREE.Vector3(
+      SOUTH_SHELF.cx + Math.cos(a) * SOUTH_SHELF.rx * rr,
+      LEDGE_Y + (n - 0.5) * 0.055 - edge * edge * 0.2,
+      SOUTH_SHELF.cz + Math.sin(a) * SOUTH_SHELF.rz * rr
+    );
+  };
+
+  const push = (p, col) => {
+    positions.push(p.x, p.y, p.z);
+    uvs.push(p.x * 0.16 + p.z * 0.05, p.z * 0.16 - p.y * 0.02);
+    colors.push(col[0], col[1], col[2]);
+    return positions.length / 3 - 1;
+  };
+  const topColor = (p) => {
+    const n = fbm2(p.x * 0.6 + 5.7, p.z * 0.6 - 8.3, 3);
+    _c.setRGB(0.35, 0.355, 0.335);
+    _c.lerp(new THREE.Color('#69695d'), n * 0.22);
+    _c.lerp(new THREE.Color('#2b3436'), clamp((p.z - 8.3) * 1.2, 0, 1) * 0.28);
+    _c.lerp(new THREE.Color('#4a5f31'), clamp((n - 0.45) * 2.4, 0, 1) * 0.35);
+    _c.multiplyScalar(0.9 + hash(p.x * 4.1 + p.z * 3.7) * 0.18);
+    return [_c.r, _c.g, _c.b];
+  };
+  const underColor = (p) => {
+    _c.setRGB(0.18, 0.19, 0.185);
+    _c.lerp(new THREE.Color('#0d1315'), clamp((LEDGE_Y - p.y) / 1.8, 0, 1) * 0.72);
+    return [_c.r, _c.g, _c.b];
+  };
+
+  const centre = new THREE.Vector3(SOUTH_SHELF.cx, LEDGE_Y + 0.015, SOUTH_SHELF.cz);
+  const centreIdx = push(centre, topColor(centre));
+  for (let r = 1; r <= rings; r++) {
+    const ring = [];
+    for (let j = 0; j < segs; j++) {
+      const p = point((j / segs) * TAU, r / rings);
+      ring.push(push(p, topColor(p)));
+    }
+    topRings.push(ring);
+  }
+  const indices = [];
+  for (let j = 0; j < segs; j++) indices.push(centreIdx, topRings[0][(j + 1) % segs], topRings[0][j]);
+  for (let r = 1; r < rings; r++) {
+    const inner = topRings[r - 1];
+    const outer = topRings[r];
+    for (let j = 0; j < segs; j++) {
+      const j1 = (j + 1) % segs;
+      indices.push(inner[j], inner[j1], outer[j], inner[j1], outer[j1], outer[j]);
+    }
+  }
+  // Rim skirt and underside.
+  const rimIdx = topRings[rings - 1];
+  const lowerIdx = [];
+  const innerIdx = [];
+  for (let j = 0; j < segs; j++) {
+    const a = (j / segs) * TAU;
+    const p = point(a, 1);
+    const low = new THREE.Vector3(p.x * 0.97 + SOUTH_SHELF.cx * 0.03, LEDGE_Y - 0.95 - hash(j * 2.7) * 0.5, p.z * 0.97 + SOUTH_SHELF.cz * 0.03);
+    lowerIdx.push(push(low, underColor(low)));
+    const inn = new THREE.Vector3(SOUTH_SHELF.cx + (p.x - SOUTH_SHELF.cx) * 0.5, LEDGE_Y - 1.75 - hash(j * 5.1) * 0.35, SOUTH_SHELF.cz + (p.z - SOUTH_SHELF.cz) * 0.5);
+    innerIdx.push(push(inn, underColor(inn)));
+  }
+  for (let j = 0; j < segs; j++) {
+    const j1 = (j + 1) % segs;
+    indices.push(rimIdx[j], rimIdx[j1], lowerIdx[j], rimIdx[j1], lowerIdx[j1], lowerIdx[j]);
+    indices.push(lowerIdx[j], innerIdx[j], lowerIdx[j1], lowerIdx[j1], innerIdx[j], innerIdx[j1]);
+  }
+  const bottomCentre = new THREE.Vector3(SOUTH_SHELF.cx, LEDGE_Y - 2.3, SOUTH_SHELF.cz);
+  const bottomIdx = push(bottomCentre, underColor(bottomCentre));
+  for (let j = 0; j < segs; j++) indices.push(bottomIdx, innerIdx[j], innerIdx[(j + 1) % segs]);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  bag.add('rock', geo);
+
+  // Rock pillars that carry the new lobe, kept below the walking surface.
+  const pillars = [
+    [17.0, 4.1, 7.4, 1.5, 2.3, 1.35, 71.2],
+    [19.5, 4.0, 8.5, 1.8, 2.4, 1.5, 72.9],
+    [21.8, 3.9, 6.9, 1.25, 2.2, 1.1, 74.1],
+    [16.2, 3.7, 8.9, 1.05, 2.0, 0.95, 75.5],
+  ];
+  for (let i = 0; i < pillars.length; i++) {
+    const [x, y, z, sx, sy, sz, seed] = pillars[i];
+    bag.add('rock', stoneBlob({ detail: 3, sx, sy, sz, seed, jag: 2.2, x, y, z, ry: rng() * TAU, color: '#494a43', moss: 0.2, wet: 0.45 }));
+  }
+  bag.add('rock', stoneBlob({ detail: 3, sx: 2.3, sy: 2.5, sz: 1.7, seed: 77.3, jag: 2.1, x: 18.6, y: 2.9, z: 8.2, ry: 1.2, color: '#45463e', moss: 0.15, wet: 0.55 }));
+
+  // Loose stones and a few clumps of moss on the new terrace.
+  for (let i = 0; i < 8; i++) {
+    const a = rng() * TAU;
+    const t = randRange(rng, 0.35, 0.9);
+    const p = point(a, t);
+    bag.add('rock', stoneBlob({ detail: 1, sx: randRange(rng, 0.05, 0.18), sy: randRange(rng, 0.03, 0.08), sz: randRange(rng, 0.05, 0.16), seed: 800 + i * 3.1, jag: 1.6, x: p.x, y: LEDGE_Y + 0.03, z: p.z, ry: rng() * TAU, color: '#63645a', moss: 0.25 }));
+  }
+  const mossSpots = [
+    [16.6, 8.6, 0.5, 0.3],
+    [18.1, 9.0, 0.55, 0.32],
+    [21.6, 8.7, 0.45, 0.28],
+    [21.9, 6.7, 0.4, 0.26],
+  ];
+  for (let i = 0; i < mossSpots.length; i++) {
+    const [x, z, rx, rz] = mossSpots[i];
+    bag.add('moss', stoneBlob({ detail: 1, sx: rx, sy: 0.035, sz: rz, seed: 860 + i * 4.3, jag: 2.2, x, y: LEDGE_Y + 0.012, z, ry: rng() * TAU, color: '#5f7043', moss: 0.9 }));
+  }
+}
+
+/** Merge a few prop geometries into a named mesh. */
+function propMesh(geos, material, name) {
+  const list = geos.filter(Boolean);
+  if (!list.length) return null;
+  const merged = mergeGeometries(list, false);
+  list.forEach((g) => g.dispose());
+  const mesh = new THREE.Mesh(merged, material);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.name = name;
+  return mesh;
+}
+
+/** Bamboo / driftwood plank deck with joists and rim logs. */
+function plankDeck(bag, { minX, maxX, minZ, maxZ, y, seed, axis = 'z' }) {
+  const rng = rngFor(seed);
+  if (axis === 'z') {
+    for (let x = minX + 0.32; x < maxX - 0.1; x += 0.9) {
+      bagStrut(bag, 'timber', new THREE.Vector3(x, y - 0.17, minZ - 0.04), new THREE.Vector3(x, y - 0.17, maxZ + 0.04), 0.05, '#8a795b', 5, 0.05);
+    }
+    const count = Math.max(3, Math.round((maxX - minX) / 0.17));
+    for (let i = 0; i < count; i++) {
+      const x = minX + 0.06 + (i / (count - 1)) * (maxX - minX - 0.12);
+      const w = ((maxX - minX) / count) * 0.86;
+      bagBox(bag, i % 3 === 0 ? 'timber' : 'bamboo', w, 0.035, maxZ - minZ + (rng() - 0.5) * 0.1, x, y + (rng() - 0.5) * 0.012, (minZ + maxZ) * 0.5 + (rng() - 0.5) * 0.04, 0, (rng() - 0.5) * 0.012, 0, i % 2 ? '#b3a071' : '#a18c60', 0.05);
+    }
+    bagStrut(bag, 'drift', new THREE.Vector3(minX - 0.03, y - 0.04, minZ - 0.03), new THREE.Vector3(minX - 0.03, y - 0.04, maxZ + 0.03), 0.07, '#93805e', 6, 0.05);
+    bagStrut(bag, 'drift', new THREE.Vector3(maxX + 0.03, y - 0.04, minZ - 0.03), new THREE.Vector3(maxX + 0.03, y - 0.04, maxZ + 0.03), 0.07, '#8a775a', 6, 0.05);
+  } else {
+    for (let z = minZ + 0.32; z < maxZ - 0.1; z += 0.9) {
+      bagStrut(bag, 'timber', new THREE.Vector3(minX - 0.04, y - 0.17, z), new THREE.Vector3(maxX + 0.04, y - 0.17, z), 0.05, '#8a795b', 5, 0.05);
+    }
+    const count = Math.max(3, Math.round((maxZ - minZ) / 0.17));
+    for (let i = 0; i < count; i++) {
+      const z = minZ + 0.06 + (i / (count - 1)) * (maxZ - minZ - 0.12);
+      const d = ((maxZ - minZ) / count) * 0.86;
+      bagBox(bag, i % 3 === 0 ? 'timber' : 'bamboo', maxX - minX + (rng() - 0.5) * 0.1, 0.035, d, (minX + maxX) * 0.5 + (rng() - 0.5) * 0.04, y + (rng() - 0.5) * 0.012, z, 0, (rng() - 0.5) * 0.012, 0, i % 2 ? '#b3a071' : '#a18c60', 0.05);
+    }
+    bagStrut(bag, 'drift', new THREE.Vector3(minX - 0.03, y - 0.04, minZ - 0.03), new THREE.Vector3(maxX + 0.03, y - 0.04, minZ - 0.03), 0.07, '#93805e', 6, 0.05);
+    bagStrut(bag, 'drift', new THREE.Vector3(minX - 0.03, y - 0.04, maxZ + 0.03), new THREE.Vector3(maxX + 0.03, y - 0.04, maxZ + 0.03), 0.07, '#8a775a', 6, 0.05);
+  }
+}
+
+/** A sagging rope line between two points (a few drooping segments). */
+function sagRope(bag, p0, p1, droop, radius, rng, segments = 3) {
+  let prev = p0.clone();
+  for (let s = 1; s <= segments; s++) {
+    const t = s / segments;
+    const p = new THREE.Vector3().lerpVectors(p0, p1, t);
+    p.y -= Math.sin(t * Math.PI) * droop;
+    p.x += (rng() - 0.5) * 0.035;
+    p.z += (rng() - 0.5) * 0.035;
+    bagStrut(bag, 'rope', prev, p, radius, '#9a8257', 4, 0.05);
+    prev = p;
+  }
+}
+
+/** Hand-lashed driftwood railing: warped posts, bamboo node rings, sagging ropes. */
+function ropeRail(bag, ax, az, bx, bz, baseY, height, seed, posts = 3) {
+  const rng = rngFor(seed);
+  const span = Math.hypot(bx - ax, bz - az);
+  const n = Math.max(2, Math.round(span / 0.95) + (posts > 4 ? 1 : 0));
+  const list = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const x = lerp(ax, bx, t) + (rng() - 0.5) * 0.07;
+    const z = lerp(az, bz, t) + (rng() - 0.5) * 0.07;
+    const h = height * (0.9 + rng() * 0.22);
+    const leanX = (rng() - 0.5) * 0.16;
+    const leanZ = (rng() - 0.5) * 0.16;
+    const foot = new THREE.Vector3(x, baseY - 0.03, z);
+    const mid = new THREE.Vector3(x + leanX * 0.55, baseY + h * 0.55, z + leanZ * 0.55);
+    const top = new THREE.Vector3(x + leanX, baseY + h, z + leanZ);
+    const r = 0.026 + rng() * 0.011;
+    bagStrut(bag, 'drift', foot, mid, r, '#97805d', 5, 0.07);
+    bagStrut(bag, 'drift', mid, top, r * 0.88, '#97805d', 5, 0.07);
+    // Bamboo node rings and rope wraps up the post.
+    for (const f of [0.28, 0.62]) {
+      const p = new THREE.Vector3().lerpVectors(foot, top, f);
+      const ring = new THREE.TorusGeometry(r * 1.55, 0.006, 3, 8);
+      attachColor(ring, '#b6a074', 0.05);
+      ring.rotateX(Math.PI / 2);
+      ring.translate(p.x, p.y, p.z);
+      bag.add('bamboo', ring);
+    }
+    for (let k = 0; k < 2; k++) {
+      const tor = new THREE.TorusGeometry(r * 1.95, 0.008, 3, 8);
+      attachColor(tor, '#8f784e', 0.04);
+      tor.rotateX(Math.PI / 2);
+      tor.translate(top.x, top.y - 0.05 - k * 0.04, top.z);
+      bag.add('rope', tor);
+    }
+    // A broken fork on every third post, so no two posts match.
+    if (i % 3 === 1) {
+      bagStrut(bag, 'drift', mid, mid.clone().add(new THREE.Vector3((rng() - 0.5) * 0.32, 0.17, (rng() - 0.5) * 0.32)), r * 0.4, '#8b7756', 4, 0.05);
+    }
+    // Cracked stone shim wedged under the foot of every second post.
+    if (i % 2 === 0) {
+      bag.add('rock', stoneBlob({ detail: 1, sx: r * 2.6, sy: r * 1.5, sz: r * 2.6, seed: seed + i * 3.7, jag: 1.7, x, y: baseY + 0.03, z, ry: rng() * TAU, color: '#5b5c52', moss: 0.25 }));
+    }
+    list.push({ x: top.x, z: top.z, yTop: baseY + h, yBase: baseY });
+  }
+  // Two sagging hand ropes; the top one is thicker.
+  for (const f of [0.95, 0.5]) {
+    for (let i = 0; i < list.length - 1; i++) {
+      const a = list[i];
+      const b = list[i + 1];
+      const p0 = new THREE.Vector3(a.x, a.yBase + (a.yTop - a.yBase) * f, a.z);
+      const p1 = new THREE.Vector3(b.x, b.yBase + (b.yTop - b.yBase) * f, b.z);
+      sagRope(bag, p0, p1, f > 0.8 ? 0.045 : 0.075, f > 0.8 ? 0.017 : 0.011, rng, 3);
+    }
+  }
+  // Rope wraps where the rails meet the posts.
+  for (let i = 0; i < list.length; i += 2) {
+    const a = list[i];
+    const tor = new THREE.TorusGeometry(0.026, 0.009, 3, 8);
+    attachColor(tor, '#8f784e', 0.04);
+    tor.rotateY(i * 0.7);
+    tor.translate(a.x, a.yBase + (a.yTop - a.yBase) * 0.92, a.z);
+    bag.add('rope', tor);
+  }
+}
+
+/** Rope lashings and node rings along a long straight brace, breaking it up. */
+function lashTube(bag, a, b, radius, count = 3, seed = 1) {
+  const dir = b.clone().sub(a).normalize();
+  const rng = rngFor(seed);
+  for (let i = 1; i <= count; i++) {
+    const p = new THREE.Vector3().lerpVectors(a, b, i / (count + 1));
+    const tor = new THREE.TorusGeometry(radius * 1.45, 0.007, 3, 8);
+    attachColor(tor, i % 2 ? '#8f784e' : '#b5a074', 0.05);
+    _q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+    tor.applyQuaternion(_q);
+    tor.translate(p.x, p.y, p.z);
+    bag.add(i % 2 ? 'rope' : 'bamboo', tor);
+    if (i === 2 && rng() < 0.7) {
+      bagStrut(bag, 'drift', p, new THREE.Vector3(p.x + (rng() - 0.5) * 0.22, p.y + 0.13, p.z + (rng() - 0.5) * 0.22), radius * 0.4, '#8b7756', 4, 0.05);
+    }
+  }
+}
+
+/** A lower, sparser hand-rope rail for lookouts: thin warped posts, one sagging rope. */
+function lowRail(bag, ax, az, bx, bz, baseY, seed, height = 0.7) {
+  const rng = rngFor(seed);
+  const span = Math.hypot(bx - ax, bz - az);
+  const n = Math.max(1, Math.round(span / 1.55));
+  const tops = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    const x = lerp(ax, bx, t) + (rng() - 0.5) * 0.06;
+    const z = lerp(az, bz, t) + (rng() - 0.5) * 0.06;
+    const h = height * (0.86 + rng() * 0.26);
+    const leanX = (rng() - 0.5) * 0.1;
+    const leanZ = (rng() - 0.5) * 0.1;
+    const foot = new THREE.Vector3(x, baseY - 0.02, z);
+    const top = new THREE.Vector3(x + leanX, baseY + h, z + leanZ);
+    const r = 0.021 + rng() * 0.008;
+    bagStrut(bag, 'drift', foot, top, r, '#97805d', 5, 0.06);
+    const ring = new THREE.TorusGeometry(r * 1.5, 0.005, 3, 7);
+    attachColor(ring, '#b5a074', 0.05);
+    ring.rotateX(Math.PI / 2);
+    ring.translate(x, baseY + h * 0.5, z);
+    bag.add('bamboo', ring);
+    if (i % 2 === 0) {
+      const wrap = new THREE.TorusGeometry(r * 1.85, 0.007, 3, 7);
+      attachColor(wrap, '#8f784e', 0.04);
+      wrap.rotateX(Math.PI / 2);
+      wrap.translate(top.x, top.y - 0.035, top.z);
+      bag.add('rope', wrap);
+    }
+    tops.push(top);
+  }
+  for (let i = 0; i < tops.length - 1; i++) {
+    sagRope(bag, tops[i], tops[i + 1], 0.035, 0.014, rng, 3);
+  }
+}
+
+/** A leaning driftwood support from a lower surface up to a deck. */
+function supportPole(bag, x, z, fromY, toY, radius, seed) {
+  const rng = rngFor(seed);
+  const leanX = (rng() - 0.5) * 0.24;
+  const leanZ = (rng() - 0.5) * 0.24;
+  const foot = new THREE.Vector3(x + leanX, fromY, z + leanZ);
+  const mid = new THREE.Vector3(x + leanX * 0.35 + (rng() - 0.5) * 0.07, (fromY + toY) * 0.5, z + leanZ * 0.35 + (rng() - 0.5) * 0.07);
+  const top = new THREE.Vector3(x, toY, z);
+  const r = radius * 1.2;
+  bagStrut(bag, 'drift', foot, mid, r, '#9a8361', 6, 0.07);
+  bagStrut(bag, 'drift', mid, top, r * 0.84, '#9a8361', 6, 0.07);
+  // Bamboo node rings make the long poles read as gathered poles, not pipes.
+  const dir = top.clone().sub(foot).normalize();
+  for (const f of [0.22, 0.46, 0.7, 0.88]) {
+    const p = new THREE.Vector3().lerpVectors(foot, top, f);
+    const ring = new THREE.TorusGeometry(r * 1.35, 0.006, 3, 8);
+    attachColor(ring, '#b5a074', 0.05);
+    _q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+    ring.applyQuaternion(_q);
+    ring.translate(p.x, p.y, p.z);
+    bag.add('bamboo', ring);
+  }
+  // Knots and cut branch stubs.
+  for (let i = 0; i < 2; i++) {
+    const t = 0.3 + i * 0.38;
+    const kx = lerp(foot.x, top.x, t);
+    const ky = lerp(foot.y, top.y, t);
+    const kz = lerp(foot.z, top.z, t);
+    const knot = new THREE.IcosahedronGeometry(r * (1.5 + rng() * 0.5), 0);
+    knot.translate(kx + (rng() - 0.5) * 0.06, ky, kz + (rng() - 0.5) * 0.06);
+    bag.add('drift', knot);
+    if (i === 1) {
+      bagStrut(
+        bag,
+        'drift',
+        new THREE.Vector3(kx, ky, kz),
+        new THREE.Vector3(kx + (rng() - 0.5) * 0.34, ky + 0.16, kz + (rng() - 0.5) * 0.34),
+        r * 0.4,
+        '#8c7756',
+        4,
+        0.05
+      );
+    }
+  }
+  // Rope wraps at the head and the middle.
+  for (const [py, n] of [[toY - 0.06, 3], [lerp(fromY, toY, 0.52), 2]]) {
+    for (let i = 0; i < n; i++) {
+      const tor = new THREE.TorusGeometry(r * 1.55, 0.013, 3, 9);
+      attachColor(tor, '#93784f', 0.04);
+      tor.rotateX(Math.PI / 2);
+      tor.translate(x, py - i * 0.045, z);
+      bag.add('rope', tor);
+    }
+  }
+  // A cracked stone shim under the foot.
+  bag.add('rock', stoneBlob({ detail: 1, sx: r * 2.6, sy: r * 1.7, sz: r * 2.6, seed: seed + 7.7, jag: 1.8, x: foot.x, y: fromY + 0.05, z: foot.z, ry: rng() * TAU, color: '#5b5c52', moss: 0.3 }));
+  return top;
+}
+
+/** A lashed bamboo stair between two levels. */
+function stairRun(bag, { axis, x0, x1, z0, z1, yLow, yHigh, steps, seed }) {
+  const rng = rngFor(seed);
+  const cx = (x0 + x1) * 0.5;
+  const cz = (z0 + z1) * 0.5;
+  const alongX = axis === 'x';
+  const runA = alongX ? x0 : z0;
+  const runB = alongX ? x1 : z1;
+  const width = alongX ? z1 - z0 : x1 - x0;
+  // Treads.
+  for (let k = 0; k < steps; k++) {
+    const t = (k + 0.5) / steps;
+    const run = lerp(runA, runB, t);
+    const y = lerp(yLow, yHigh, t) + 0.02;
+    if (alongX) {
+      bag.add('drift', box((Math.abs(runB - runA) / steps) * 0.92, 0.055, width * (0.9 + rng() * 0.06), run, y, cz, 0, (rng() - 0.5) * 0.03, 0, k % 2 ? '#a58e68' : '#967f5c', 0.05));
+    } else {
+      bag.add('drift', box(width * (0.9 + rng() * 0.06), 0.055, (Math.abs(runB - runA) / steps) * 0.92, cx, y, run, 0, (rng() - 0.5) * 0.03, 0, k % 2 ? '#a58e68' : '#967f5c', 0.05));
+    }
+  }
+  // Stringers, bamboo node rings, tread lashings and sagging hand ropes.
+  for (const side of [-1, 1]) {
+    const off = side * (width * 0.5 - 0.06);
+    const a = alongX
+      ? new THREE.Vector3(runA, yLow - 0.05, cz + off)
+      : new THREE.Vector3(cx + off, yLow - 0.05, runA);
+    const b = alongX
+      ? new THREE.Vector3(runB, yHigh - 0.05, cz + off)
+      : new THREE.Vector3(cx + off, yHigh - 0.05, runB);
+    bagStrut(bag, 'bamboo', a, b, 0.033, '#a18a5f', 5, 0.05);
+    const dir = b.clone().sub(a).normalize();
+    for (let k = 1; k <= 4; k++) {
+      const p = new THREE.Vector3().lerpVectors(a, b, k / 5);
+      const ring = new THREE.TorusGeometry(0.045, 0.006, 3, 8);
+      attachColor(ring, '#b6a074', 0.05);
+      _q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+      ring.applyQuaternion(_q);
+      ring.translate(p.x, p.y, p.z);
+      bag.add('bamboo', ring);
+    }
+    // Lashings where each second tread is tied to the stringer.
+    for (let k = 0; k < steps; k += 2) {
+      const p = new THREE.Vector3().lerpVectors(a, b, (k + 0.5) / steps);
+      const tor = new THREE.TorusGeometry(0.05, 0.009, 3, 8);
+      attachColor(tor, '#8f784e', 0.05);
+      _q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+      tor.applyQuaternion(_q);
+      tor.translate(p.x, p.y, p.z);
+      bag.add('rope', tor);
+    }
+    const ha = a.clone().add(new THREE.Vector3(0, 0.87, 0));
+    const hb = b.clone().add(new THREE.Vector3(0, 0.87, 0));
+    sagRope(bag, ha, hb, 0.06, 0.016, rng, 4);
+    const la = a.clone().add(new THREE.Vector3(0, 0.5, 0));
+    const lb = b.clone().add(new THREE.Vector3(0, 0.5, 0));
+    sagRope(bag, la, lb, 0.08, 0.011, rng, 4);
+    // Warped end posts with rope wraps and a fork.
+    for (const [p, flip] of [[ha, 1], [hb, -1]]) {
+      const foot = new THREE.Vector3(p.x, p.y - 0.9, p.z);
+      const mid = new THREE.Vector3(p.x + 0.04 * flip, p.y - 0.45, p.z + 0.03 * flip);
+      bagStrut(bag, 'drift', foot, mid, 0.028, '#8f7a58', 5, 0.06);
+      bagStrut(bag, 'drift', mid, p.clone().add(new THREE.Vector3(0.02, 0.02, -0.02)), 0.024, '#8f7a58', 5, 0.06);
+      for (let k = 0; k < 2; k++) {
+        const tor = new THREE.TorusGeometry(0.044, 0.008, 3, 8);
+        attachColor(tor, '#8f784e', 0.04);
+        tor.rotateX(Math.PI / 2);
+        tor.translate(p.x, p.y - 0.04 - k * 0.04, p.z);
+        bag.add('rope', tor);
+      }
+      if (flip > 0) {
+        bagStrut(bag, 'drift', mid, mid.clone().add(new THREE.Vector3(0.18, 0.16, 0.1)), 0.012, '#8b7756', 4, 0.05);
+      }
+    }
+  }
+}
+
+/** Mid sitting nook + balcony, both stair runs, landing and the top terrace. */
+function buildTerraces(bag) {
+  const rng = rngFor(0x7d31);
+
+  // ---- lower south deck rails (floor itself is the new rock lobe) ----
+  ropeRail(bag, 16.25, 9.0, 21.3, 9.0, LEDGE_Y, 0.95, 1201, 6);
+  ropeRail(bag, 21.3, 7.5, 21.3, 9.0, LEDGE_Y, 0.95, 1202, 2);
+
+  // ---- stairs L0 -> L1 ----
+  stairRun(bag, { axis: 'x', x0: 16.3, x1: 18.85, z0: 6.55, z1: 7.45, yLow: LEDGE_Y + 0.02, yHigh: MID_Y, steps: 14, seed: 1301 });
+
+  // ---- mid terrace decks ----
+  plankDeck(bag, { minX: 18.8, maxX: 20.95, minZ: 6.05, maxZ: 7.85, y: MID_Y, seed: 1401, axis: 'z' });
+  plankDeck(bag, { minX: 20.95, maxX: 22.65, minZ: 5.6, maxZ: 7.25, y: MID_Y, seed: 1402, axis: 'x' });
+  plankDeck(bag, { minX: 20.95, maxX: 22.65, minZ: 7.25, maxZ: 7.95, y: MID_Y, seed: 1403, axis: 'x' });
+  // Support poles from the lower shelf.
+  for (const [x, z, seed] of [
+    [19.0, 6.25, 1501],
+    [20.8, 6.25, 1502],
+    [19.0, 7.65, 1503],
+    [20.8, 7.65, 1504],
+    [21.15, 5.8, 1505],
+    [22.45, 5.8, 1506],
+    [22.45, 7.35, 1507],
+    [21.15, 7.8, 1508],
+  ]) {
+    supportPole(bag, x, z, LEDGE_Y, MID_Y - 0.14, 0.055, seed);
+  }
+  // Rope rails: west edge and the south edge (stairs land on the west side).
+  ropeRail(bag, 18.8, 6.05, 18.8, 7.85, MID_Y, 0.95, 1511, 2);
+  ropeRail(bag, 18.8, 7.9, 20.95, 7.9, MID_Y, 0.95, 1512, 2);
+  ropeRail(bag, 20.95, 7.3, 22.65, 7.3, MID_Y, 0.95, 1513, 2);
+  ropeRail(bag, 22.7, 5.6, 22.7, 7.95, MID_Y, 0.95, 1514, 3);
+  // Cross braces under the mid deck.
+  bagStrut(bag, 'bamboo', new THREE.Vector3(19.0, MID_Y - 0.45, 6.25), new THREE.Vector3(20.8, MID_Y - 0.45, 7.65), 0.04, '#98825a', 5, 0.05);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(19.0, MID_Y - 0.45, 7.65), new THREE.Vector3(20.8, MID_Y - 0.45, 6.25), 0.04, '#98825a', 5, 0.05);
+
+  // ---- cave balcony east link + stair tower (0.9 m clear walking width) ----
+  stairRun(bag, { axis: 'z', x0: 21.35, x1: 22.25, z0: 7.95, z1: 9.4, yLow: MID_Y, yHigh: LANDING_MID_Y, steps: 7, seed: 1601 });
+  plankDeck(bag, { minX: 21.35, maxX: 22.25, minZ: 9.35, maxZ: 10.25, y: LANDING_MID_Y, seed: 1602, axis: 'x' });
+  ropeRail(bag, 22.3, 9.35, 22.3, 10.25, LANDING_MID_Y, 0.95, 1611, 1);
+  ropeRail(bag, 21.35, 10.3, 22.25, 10.3, LANDING_MID_Y, 0.95, 1612, 1);
+  supportPole(bag, 21.6, 9.55, LEDGE_Y, LANDING_MID_Y - 0.14, 0.05, 1620);
+  supportPole(bag, 22.05, 10.05, LEDGE_Y, LANDING_MID_Y - 0.14, 0.05, 1621);
+  // Knee braces tie the tower back into the ledge so it reads as a lashed
+  // driftwood frame, not a straight scaffold.
+  bagStrut(bag, 'drift', new THREE.Vector3(21.5, LEDGE_Y + 0.55, 9.55), new THREE.Vector3(22.15, LANDING_MID_Y - 0.22, 10.02), 0.042, '#8f7a58', 5, 0.05);
+  lashTube(bag, new THREE.Vector3(21.5, LEDGE_Y + 0.55, 9.55), new THREE.Vector3(22.15, LANDING_MID_Y - 0.22, 10.02), 0.042, 2, 1637);
+  bagStrut(bag, 'drift', new THREE.Vector3(21.5, LEDGE_Y + 0.55, 10.08), new THREE.Vector3(22.15, LANDING_MID_Y - 0.22, 9.6), 0.042, '#8f7a58', 5, 0.05);
+  lashTube(bag, new THREE.Vector3(21.5, LEDGE_Y + 0.55, 10.08), new THREE.Vector3(22.15, LANDING_MID_Y - 0.22, 9.6), 0.042, 2, 1638);
+  bagStrut(bag, 'drift', new THREE.Vector3(21.52, MID_Y + 0.35, 9.8), new THREE.Vector3(22.18, LANDING_MID_Y - 0.05, 9.8), 0.038, '#93805c', 5, 0.05);
+  lashTube(bag, new THREE.Vector3(21.52, MID_Y + 0.35, 9.8), new THREE.Vector3(22.18, LANDING_MID_Y - 0.05, 9.8), 0.038, 2, 1639);
+
+  stairRun(bag, { axis: 'x', x0: 21.35, x1: 20.2, z0: 9.35, z1: 10.25, yLow: LANDING_MID_Y, yHigh: TOP_Y, steps: 8, seed: 1701 });
+
+  // ---- exposed top terrace: widened seaward lookout, low sparse hand ropes ----
+  plankDeck(bag, { minX: 17.05, maxX: 20.95, minZ: 8.35, maxZ: 9.4, y: TOP_Y, seed: 1801, axis: 'z' });
+  plankDeck(bag, { minX: 17.05, maxX: 20.2, minZ: 9.4, maxZ: 10.85, y: TOP_Y, seed: 1802, axis: 'z' });
+  // Heavy rim beam along the new seaward edge.
+  bagStrut(bag, 'drift', new THREE.Vector3(17.05, TOP_Y - 0.06, 10.87), new THREE.Vector3(20.2, TOP_Y - 0.06, 10.87), 0.06, '#93805e', 6, 0.05);
+  bagStrut(bag, 'drift', new THREE.Vector3(20.22, TOP_Y - 0.06, 9.42), new THREE.Vector3(20.22, TOP_Y - 0.06, 10.87), 0.05, '#8f7a58', 5, 0.05);
+  for (const [x, z, seed] of [
+    [17.5, 8.5, 1811],
+    [20.45, 8.5, 1812],
+    [17.5, 10.1, 1813],
+    [20.0, 10.1, 1814],
+  ]) {
+    supportPole(bag, x, z, LEDGE_Y, TOP_Y - 0.16, 0.06, seed);
+  }
+  // Leaned poles carry the new overhang from the rock shelf rim up to the deck.
+  for (const [x, zFoot, seed] of [
+    [17.3, 9.12, 1851],
+    [18.75, 9.2, 1852],
+    [20.05, 9.12, 1853],
+  ]) {
+    const foot = new THREE.Vector3(x, LEDGE_Y + 0.02, zFoot);
+    const mid = new THREE.Vector3(x + (x < 19 ? -0.06 : 0.06), (LEDGE_Y + TOP_Y) * 0.5, zFoot + 0.8);
+    const top = new THREE.Vector3(x, TOP_Y - 0.16, 10.78);
+    bagStrut(bag, 'drift', foot, mid, 0.052, '#9a8361', 6, 0.07);
+    bagStrut(bag, 'drift', mid, top, 0.045, '#9a8361', 6, 0.07);
+    lashTube(bag, foot, mid, 0.052, 2, seed);
+    lashTube(bag, mid, top, 0.045, 2, seed + 1);
+    bag.add('rock', stoneBlob({ detail: 1, sx: 0.14, sy: 0.12, sz: 0.14, seed: seed + 2, jag: 1.6, x, y: LEDGE_Y + 0.04, z: zFoot, color: '#5b5c52', moss: 0.45 }));
+    bagStrut(bag, 'rope', new THREE.Vector3(x, TOP_Y - 0.22, 10.77), new THREE.Vector3(x, TOP_Y - 0.06, 10.84), 0.012, '#947a4e', 3, 0.04);
+  }
+  bagStrut(bag, 'bamboo', new THREE.Vector3(17.3, LEDGE_Y + 1.6, 9.95), new THREE.Vector3(20.05, TOP_Y - 1.25, 10.38), 0.032, '#9a855d', 5, 0.05);
+  lashTube(bag, new THREE.Vector3(17.3, LEDGE_Y + 1.6, 9.95), new THREE.Vector3(20.05, TOP_Y - 1.25, 10.38), 0.032, 2, 1854);
+  // Long diagonal braces and cross ropes make the tower read as lashed timber.
+  bagStrut(bag, 'bamboo', new THREE.Vector3(17.55, LEDGE_Y + 0.5, 8.55), new THREE.Vector3(20.35, TOP_Y - 0.4, 8.55), 0.042, '#a18a5f', 5, 0.05);
+  lashTube(bag, new THREE.Vector3(17.55, LEDGE_Y + 0.5, 8.55), new THREE.Vector3(20.35, TOP_Y - 0.4, 8.55), 0.042, 4, 1831);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(17.55, LEDGE_Y + 0.5, 10.1), new THREE.Vector3(20.35, TOP_Y - 0.4, 10.1), 0.042, '#a18a5f', 5, 0.05);
+  lashTube(bag, new THREE.Vector3(17.55, LEDGE_Y + 0.5, 10.1), new THREE.Vector3(20.35, TOP_Y - 0.4, 10.1), 0.042, 4, 1832);
+  bagStrut(bag, 'drift', new THREE.Vector3(17.5, LEDGE_Y + 0.6, 8.6), new THREE.Vector3(20.4, LEDGE_Y + 2.4, 10.1), 0.045, '#8f7a58', 5, 0.05);
+  lashTube(bag, new THREE.Vector3(17.5, LEDGE_Y + 0.6, 8.6), new THREE.Vector3(20.4, LEDGE_Y + 2.4, 10.1), 0.045, 3, 1833);
+  bagStrut(bag, 'drift', new THREE.Vector3(17.5, LEDGE_Y + 0.6, 10.1), new THREE.Vector3(20.4, LEDGE_Y + 2.4, 8.6), 0.045, '#8f7a58', 5, 0.05);
+  lashTube(bag, new THREE.Vector3(17.5, LEDGE_Y + 0.6, 10.1), new THREE.Vector3(20.4, LEDGE_Y + 2.4, 8.6), 0.045, 3, 1834);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(17.5, LEDGE_Y + 0.5, 8.6), new THREE.Vector3(17.5, LEDGE_Y + 2.5, 10.1), 0.038, '#9a855d', 5, 0.05);
+  lashTube(bag, new THREE.Vector3(17.5, LEDGE_Y + 0.5, 8.6), new THREE.Vector3(17.5, LEDGE_Y + 2.5, 10.1), 0.038, 2, 1835);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(20.4, LEDGE_Y + 0.5, 8.6), new THREE.Vector3(20.4, LEDGE_Y + 2.5, 10.1), 0.038, '#9a855d', 5, 0.05);
+  lashTube(bag, new THREE.Vector3(20.4, LEDGE_Y + 0.5, 8.6), new THREE.Vector3(20.4, LEDGE_Y + 2.5, 10.1), 0.038, 2, 1836);
+  // Low, sparse hand ropes keep the lookout open to the sea instead of fencing it.
+  lowRail(bag, 17.0, 8.31, 20.98, 8.31, TOP_Y, 1861);
+  lowRail(bag, 17.02, 8.35, 17.02, 10.88, TOP_Y, 1862);
+  lowRail(bag, 17.02, 10.88, 20.23, 10.88, TOP_Y, 1863);
+  lowRail(bag, 20.23, 10.88, 20.23, 10.22, TOP_Y, 1864);
+  lowRail(bag, 20.98, 8.35, 20.98, 9.4, TOP_Y, 1865);
+  // One short, low woven windbreak against the shelter side only.
+  for (const x of [17.25, 18.1]) {
+    bagStrut(bag, 'drift', new THREE.Vector3(x, TOP_Y - 0.02, 8.38), new THREE.Vector3(x, TOP_Y + 0.86, 8.38), 0.026, '#8f7a58', 4, 0.05);
+  }
+  addQuadGrid(
+    bag,
+    'weave',
+    4,
+    3,
+    (i, j) => {
+      const u = i / 4;
+      const v = j / 3;
+      return new THREE.Vector3(17.25 + u * 0.85, TOP_Y + 0.1 + v * 0.74, 8.36 + Math.sin(u * Math.PI) * 0.02);
+    },
+    (i, j) => [(i / 4) * 0.85, (j / 3) * 0.74],
+    colorFnFrom(['#a8976a', '#928159'], rng, 0.08)
+  );
+  // Hand ropes on the outer side of the landing-to-top stair.
+  bagStrut(bag, 'rope', new THREE.Vector3(21.35, LANDING_MID_Y + 0.9, 10.3), new THREE.Vector3(20.2, TOP_Y + 0.9, 10.3), 0.016, '#9a8257', 4, 0.05);
+  bagStrut(bag, 'rope', new THREE.Vector3(21.35, LANDING_MID_Y + 0.5, 10.3), new THREE.Vector3(20.2, TOP_Y + 0.5, 10.3), 0.013, '#8f794f', 4, 0.05);
+  for (const [x, y] of [[21.35, LANDING_MID_Y], [20.2, TOP_Y]]) {
+    bagStrut(bag, 'drift', new THREE.Vector3(x, y - 0.02, 10.3), new THREE.Vector3(x, y + 0.95, 10.3), 0.03, '#8f7a58', 4, 0.05);
+  }
+  // Woven windbreak on the cave balcony's east side.
+  for (const z of [5.72, 6.45, 7.15]) {
+    bagStrut(bag, 'drift', new THREE.Vector3(22.66, MID_Y - 0.02, z), new THREE.Vector3(22.65, MID_Y + 1.08, z), 0.028, '#8f7a58', 4, 0.06);
+  }
+  addQuadGrid(
+    bag,
+    'weave',
+    4,
+    3,
+    (i, j) => {
+      const z = 5.72 + (i / 4) * 1.45;
+      const y = MID_Y + 0.12 + (j / 3) * 0.9;
+      return new THREE.Vector3(22.63 - Math.sin((i / 4) * Math.PI) * 0.03, y, z + Math.sin(j * 2 + i) * 0.015);
+    },
+    (i, j) => [(i / 4) * 1.45, (j / 3) * 0.9],
+    colorFnFrom(['#a8976a', '#928159'], rng, 0.08)
+  );
+
+  // ---- leaf awning over the stair landing, lashed to the tower uprights ----
+  const canY = LANDING_MID_Y + 2.65;
+  for (const z of [9.29, 10.31]) {
+    bagStrut(bag, 'drift', new THREE.Vector3(22.32, LANDING_MID_Y - 0.04, z), new THREE.Vector3(22.3, canY + 0.05, z), 0.038, '#967f5c', 5, 0.06);
+    bagStrut(bag, 'drift', new THREE.Vector3(21.5, LANDING_MID_Y + 1.0, z), new THREE.Vector3(22.3, canY - 0.1, z), 0.026, '#8f7a58', 4, 0.05);
+    for (let k = 0; k < 2; k++) {
+      const tor = new THREE.TorusGeometry(0.058, 0.009, 3, 8);
+      attachColor(tor, '#8f784e', 0.04);
+      tor.rotateX(Math.PI / 2);
+      tor.translate(22.3, canY - 0.04 - k * 0.05, z);
+      bag.add('rope', tor);
+    }
+    bag.add('rock', stoneBlob({ detail: 1, sx: 0.12, sy: 0.18, sz: 0.12, seed: 1630 + z, jag: 1.4, x: 22.32, y: LANDING_MID_Y + 0.04, z, color: '#5d5e54' }));
+  }
+  bagStrut(bag, 'bamboo', new THREE.Vector3(22.3, canY, 9.24), new THREE.Vector3(22.3, canY, 10.36), 0.026, '#a38d61', 5, 0.05);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(22.3, canY, 9.29), new THREE.Vector3(21.25, canY - 0.18, 9.29), 0.024, '#a38d61', 5, 0.05);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(22.3, canY, 10.31), new THREE.Vector3(21.25, canY - 0.18, 10.31), 0.024, '#a38d61', 5, 0.05);
+  addQuadGrid(
+    bag,
+    'thatch',
+    5,
+    4,
+    (i, j) => {
+      const u = i / 5;
+      const v = j / 4;
+      return new THREE.Vector3(21.2 + u * 1.12, canY - 0.14 - Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * 0.05 + u * 0.02, 9.22 + v * 1.14);
+    },
+    (i, j) => [(i / 5) * 1.12, (j / 4) * 1.14],
+    colorFnFrom(['#b09a67', '#988654', '#a79260'], rng, 0.09)
+  );
+  for (let i = 0; i < 10; i++) {
+    const u = rng();
+    const v = rng();
+    const x = 21.23 + u * 1.08;
+    const z = 9.24 + v * 1.1;
+    const len = 0.3 + rng() * 0.25;
+    const wid = 0.1 + rng() * 0.1;
+    const y = canY - 0.13;
+    addQuadGrid(
+      bag,
+      'thatch',
+      2,
+      1,
+      (a, b) => {
+        const t = a / 2;
+        const side = b - 0.5;
+        return new THREE.Vector3(x + t * len, y - t * 0.03, z + side * wid * (1 - t * 0.4));
+      },
+      (a, b) => [a * len * 0.5, b * wid + i * 0.13],
+      colorFnFrom(['#a89463', '#948353'], rng, 0.1)
+    );
+  }
+  // Herb and shell strings along the awning edges, clear of the landing centre.
+  for (const [x, z, isShell] of [
+    [21.45, 9.42, false],
+    [22.22, 9.42, true],
+    [21.45, 10.18, false],
+  ]) {
+    const topY = canY - 0.16;
+    bagStrut(bag, 'rope', new THREE.Vector3(x, topY, z), new THREE.Vector3(x, topY - 0.32, z), 0.006, '#947a4e', 3, 0.04);
+    const tor = new THREE.TorusGeometry(0.03, 0.007, 3, 7);
+    attachColor(tor, '#8f784e', 0.04);
+    tor.rotateX(Math.PI / 2);
+    tor.translate(x, topY - 0.32, z);
+    bag.add('rope', tor);
+    if (isShell) {
+      const sh = shellGeometry(0.8, 1931);
+      sh.rotateX(1.2);
+      sh.translate(x, topY - 0.38, z);
+      bag.add('shell', sh);
+    } else {
+      for (let k = 0; k < 4; k++) {
+        const a = (k / 4) * TAU;
+        const tip = new THREE.Vector3(x + Math.cos(a) * 0.06, topY - 0.58, z + Math.sin(a) * 0.06);
+        bagStrut(bag, 'bamboo', new THREE.Vector3(x, topY - 0.32, z), tip, 0.005, '#8d8248', 3, 0.04);
+        const leaf = new THREE.BufferGeometry();
+        const w = 0.026;
+        leaf.setAttribute('position', new THREE.Float32BufferAttribute([tip.x - w, tip.y, tip.z, tip.x + 0.045, tip.y - 0.075, tip.z + 0.025, tip.x + w, tip.y, tip.z], 3));
+        leaf.setAttribute('uv', new THREE.Float32BufferAttribute([0.08, 0.1, 0.9, 0.6, 0.1, 0.9], 2));
+        leaf.computeVertexNormals();
+        bag.add('leaf', leaf);
+      }
+    }
+  }
+
+  // Rope, vine and shell garlands tie the cave mouth to the balcony/terrace.
+  bag.add(
+    'vine',
+    vineTube(
+      [
+        new THREE.Vector3(21.9, 11.68, 5.96),
+        new THREE.Vector3(21.55, 11.2, 5.9),
+        new THREE.Vector3(21.32, 10.55, 5.86),
+        new THREE.Vector3(21.3, 10.0, 5.9),
+      ],
+      0.02,
+      12,
+      4
+    )
+  );
+  bag.add(
+    'vine',
+    vineTube(
+      [
+        new THREE.Vector3(22.34, 11.42, 5.9),
+        new THREE.Vector3(22.48, 10.9, 5.86),
+        new THREE.Vector3(22.6, 10.2, 5.8),
+      ],
+      0.018,
+      10,
+      4
+    )
+  );
+  bagStrut(bag, 'rope', new THREE.Vector3(22.55, 11.35, 5.92), new THREE.Vector3(22.66, MID_Y + 1.0, 5.76), 0.01, '#8f794f', 3, 0.04);
+  for (let i = 0; i < 3; i++) {
+    const x = 22.58 + (i - 1) * 0.02;
+    const y = MID_Y + 1.06 + i * 0.2;
+    const z = 5.78 - i * 0.005;
+    bagStrut(bag, 'rope', new THREE.Vector3(x, y, z), new THREE.Vector3(x, y - 0.1, z), 0.004, '#947a4e', 3, 0.04);
+    const sh = shellGeometry(0.55 + i * 0.08, 1941 + i);
+    sh.rotateX(1.1);
+    sh.translate(x, y - 0.14, z);
+    bag.add('shell', sh);
+  }
+}
+
+/** Cave chamber carved into the boulder, with a rock mouth frame and props. */
+function buildCave(bag, materials, rng) {
+  const y0 = CAVE.floorY;
+  const y1 = CAVE.ceilingY;
+  const ceil = (x, z, i, j) =>
+    y1 + Math.sin(x * 1.9 + z * 1.3) * 0.05 + (hash(i * 3.7 + j * 5.9) - 0.5) * 0.08;
+  const party = ['#5f6055', '#4d4e46', '#696a5e', '#55574d'];
+  const rockColor = (i, j, seed) => {
+    const k = 0.78 + hash(i * 4.1 + j * 7.3 + seed) * 0.34;
+    return tint(party[(i + j) % party.length], k);
+  };
+  const panel = (nx, ny, mapFn, flip, seed, uw = 0.3) => {
+    addQuadGrid(
+      bag,
+      'rock',
+      nx,
+      ny,
+      mapFn,
+      (i, j) => [i * uw, j * uw],
+      (i, j) => rockColor(i, j, seed),
+      flip
+    );
+  };
+  const x0 = CAVE.minX;
+  const x1 = CAVE.maxX;
+  const z0 = CAVE.minZ;
+  const z1 = 5.78;
+
+  // Floor (kept near-flat to walk on) and heavy ceiling — oversized by 0.22 m
+  // past every wall line so floor/wall/ceiling seams never leak daylight.
+  panel(10, 10, (i, j) => {
+    const x = lerp(x0 - 0.22, x1 + 0.22, i / 10);
+    const z = lerp(z0 - 0.22, z1 + 0.18, j / 10);
+    const n = fbm2(x * 1.7 + 3.1, z * 1.7 - 6.3, 3);
+    return new THREE.Vector3(x, y0 + (n - 0.5) * 0.045 + (i < 10 && j < 10 ? (hash(i * 2.3 + j * 9.1) - 0.5) * 0.02 : 0), z);
+  }, false, 1.1, 0.26);
+  panel(10, 10, (i, j) => {
+    const x = lerp(x0 - 0.22, x1 + 0.22, i / 10);
+    const z = lerp(z0 - 0.22, z1 + 0.18, j / 10);
+    return new THREE.Vector3(x, ceil(x, z, i, j), z);
+  }, true, 2.3, 0.26);
+
+  // North wall, west wall, east wall: uneven rock with overlapping corner
+  // skirts and edge-tapered displacement so zero daylight cracks ever appear.
+  const taper = (u, v) => 0.15 + 0.85 * Math.sin(u * Math.PI) * Math.sin(v * Math.PI);
+  panel(12, 8, (i, j) => {
+    const u = i / 12;
+    const v = j / 8;
+    const x = lerp(x0 - 0.22, x1 + 0.22, u);
+    const y = lerp(y0 - 0.16, y1 + 0.18, v);
+    const n = fbm2(x * 2.1 + 7.7, y * 1.6 - 2.3, 3);
+    const disp = (Math.sin(i * 1.7 + j) * 0.045 + (n - 0.5) * 0.15) * taper(u, v);
+    return new THREE.Vector3(x, y, z0 + disp);
+  }, true, 3.1, 0.24);
+  panel(12, 8, (i, j) => {
+    const u = i / 12;
+    const v = j / 8;
+    const z = lerp(z0 - 0.22, z1 + 0.16, u);
+    const y = lerp(y0 - 0.16, y1 + 0.18, v);
+    const n = fbm2(z * 2.2 + 1.7, y * 1.8 + 8.1, 3);
+    const disp = (Math.sin(j * 1.9 + i) * 0.045 + (n - 0.5) * 0.14) * taper(u, v);
+    return new THREE.Vector3(x0 + disp, y, z);
+  }, false, 4.1, 0.22);
+  panel(12, 8, (i, j) => {
+    const u = i / 12;
+    const v = j / 8;
+    const z = lerp(z0 - 0.22, z1 + 0.16, u);
+    const y = lerp(y0 - 0.16, y1 + 0.18, v);
+    const n = fbm2(z * 2.0 - 4.4, y * 1.7 + 3.3, 3);
+    const disp = (Math.sin(j * 1.3 + i * 2.1) * 0.045 + (n - 0.5) * 0.14) * taper(u, v);
+    return new THREE.Vector3(x1 + disp, y, z);
+  }, true, 5.2, 0.22);
+
+  // Mouth jambs (south wall either side of the opening), overlapping corners.
+  panel(4, 8, (i, j) => {
+    const x = lerp(x0 - 0.22, CAVE.mouthMinX, i / 4);
+    const y = lerp(y0 - 0.16, y1 + 0.18, j / 8);
+    return new THREE.Vector3(x, y, z1 + (hash(i * 7.1 + j) - 0.5) * 0.04);
+  }, false, 6.3, 0.24);
+  panel(4, 8, (i, j) => {
+    const x = lerp(CAVE.mouthMaxX, x1 + 0.22, i / 4);
+    const y = lerp(y0 - 0.16, y1 + 0.18, j / 8);
+    return new THREE.Vector3(x, y, z1 + (hash(i * 5.7 + j) - 0.5) * 0.04);
+  }, false, 7.4, 0.24);
+
+  // Corner rock buttresses sealing the back two cave seams naturally.
+  for (const [cx, cz, seed] of [[x0 - 0.02, z0 - 0.02, 741], [x1 + 0.02, z0 - 0.02, 749]]) {
+    bag.add('rock', stoneBlob({ detail: 2, sx: 0.34, sy: (y1 - y0) * 0.62, sz: 0.34, seed, jag: 1.35, x: cx, y: (y0 + y1) * 0.5, z: cz, ry: rng() * TAU, color: '#46473f', moss: 0.04 }));
+  }
+
+  // Hanging stone teeth, wall outcrops and smoke-black ceiling lumps (detail: 2 for smooth mineral silhouette).
+  const drips = [
+    [21.0, 4.6, 0.075, 0.3],
+    [21.55, 3.5, 0.1, 0.42],
+    [22.25, 4.25, 0.07, 0.28],
+    [22.65, 3.05, 0.09, 0.36],
+    [21.9, 5.15, 0.06, 0.24],
+    [20.85, 5.0, 0.06, 0.22],
+  ];
+  for (let i = 0; i < drips.length; i++) {
+    const [x, z, r, len] = drips[i];
+    bag.add('rock', stoneBlob({ detail: 2, sx: r, sy: len * 0.55, sz: r, seed: 710 + i * 4.1, jag: 1.35, x, y: y1 - len * 0.55, z, ry: rng() * TAU, color: '#46473f', moss: 0.05 }));
+  }
+  const outcrops = [
+    [20.62, 10.35, 3.4, 0.16, 0.5, 0.26],
+    [22.88, 10.3, 4.0, 0.16, 0.45, 0.28],
+    [21.35, 10.1, 2.78, 0.34, 0.26, 0.14],
+  ];
+  for (let i = 0; i < outcrops.length; i++) {
+    const [x, y, z, sx, sy, sz] = outcrops[i];
+    bag.add('rock', stoneBlob({ detail: 2, sx, sy, sz, seed: 760 + i * 3.3, jag: 1.4, x, y, z, ry: rng() * TAU, color: '#4e4f46', moss: 0.06 }));
+  }
+
+  // Jagged mouth mantle: blobs outside the opening so the cut shell never
+  // shows, while the passage itself (x 21.0..22.65) stays clear.
+  const mantle = [
+    [21.82, 11.72, 5.95, 1.3, 0.32, 0.48, 11.2],
+    [20.7, 11.52, 5.95, 0.3, 0.4, 0.42, 12.7],
+    [22.9, 11.45, 5.9, 0.3, 0.42, 0.42, 13.9],
+    [20.42, 10.25, 5.85, 0.26, 0.95, 0.44, 14.5],
+    [23.02, 10.2, 5.82, 0.26, 1.0, 0.44, 15.8],
+    [21.82, 9.17, 6.05, 0.9, 0.1, 0.3, 16.4],
+    [20.58, 9.5, 5.92, 0.26, 0.3, 0.38, 17.9],
+    [22.94, 9.55, 5.9, 0.26, 0.3, 0.36, 18.6],
+    [21.18, 11.2, 6.16, 0.38, 0.26, 0.28, 19.2],
+    [22.5, 11.12, 6.14, 0.34, 0.26, 0.28, 20.1],
+  ];
+  for (const [x, y, z, sx, sy, sz, seed] of mantle) {
+    bag.add('rock', stoneBlob({ detail: 2, sx, sy, sz, seed, jag: 1.35, x, y, z, ry: rng() * TAU, color: '#585950', moss: 0.35 }));
+  }
+  // A few ferns rooted on the mouth lintel.
+  bag.add('moss', stoneBlob({ detail: 1, sx: 0.6, sy: 0.05, sz: 0.28, seed: 21.3, jag: 2.2, x: 21.4, y: 11.86, z: 5.95, color: '#5f7043', moss: 0.9 }));
+
+  // Cave props: rock seat, low shelf with candle, hide mat, clay cup, shells.
+  bag.add('rock', stoneBlob({ detail: 2, sx: 0.42, sy: 0.26, sz: 0.36, seed: 31.7, jag: 1.9, x: 21.15, y: y0 + 0.22, z: 3.15, ry: 0.4, color: '#63645a', moss: 0.15 }));
+  // Flat candle shelf at the back of the chamber, low to the floor.
+  bag.add('rock', stoneBlob({ detail: 2, sx: 0.34, sy: 0.13, sz: 0.3, seed: 32.9, jag: 1.3, x: 22.55, y: y0 + 0.12, z: 3.3, ry: 0.8, color: '#5c5d52', moss: 0.1 }));
+  bag.add('rock', stoneBlob({ detail: 1, sx: 0.22, sy: 0.09, sz: 0.2, seed: 33.7, jag: 1.2, x: 22.3, y: y0 + 0.05, z: 3.02, ry: 1.7, color: '#55564c' }));
+  // Candle dish + wax on the shelf.
+  const dish = clayBowlGeometry(0.62, 910);
+  dish.translate(22.55, y0 + 0.28, 3.3);
+  bag.add('clayDark', dish);
+  bagCyl(bag, 'candle', 0.03, 0.034, 0.12, 8, 22.55, y0 + 0.36, 3.3, 0, 0, 0, '#e2cca2', 0.02);
+  bagCyl(bag, 'candle', 0.004, 0.004, 0.02, 4, 22.55, y0 + 0.44, 3.3, 0, 0, 0, '#3b3229', 0.02);
+  // Hide mat and a woven mat on the floor.
+  addQuadGrid(
+    bag,
+    'hide',
+    6,
+    5,
+    (i, j) => {
+      const u = i / 6 - 0.5;
+      const v = j / 5 - 0.5;
+      const x = 21.7 + u * 1.25;
+      const z = 3.9 + v * 0.95;
+      const edge = Math.max(Math.abs(u), Math.abs(v)) * 2;
+      return new THREE.Vector3(x, y0 + 0.02 + Math.sin(u * 7 + v * 3) * 0.012 - Math.max(0, edge - 0.82) * 0.05, z);
+    },
+    (i, j) => [(i / 6) * 1.25, (j / 5) * 0.95],
+    colorFnFrom(['#8a6547', '#745439'], rng, 0.08)
+  );
+  addQuadGrid(
+    bag,
+    'mat',
+    5,
+    4,
+    (i, j) => {
+      const u = i / 5 - 0.5;
+      const v = j / 4 - 0.5;
+      return new THREE.Vector3(21.35 + u * 0.9, y0 + 0.015, 4.75 + v * 0.7);
+    },
+    (i, j) => [(i / 5) * 0.9, (j / 4) * 0.7],
+    colorFnFrom(['#a2915f', '#b19f6c'], rng, 0.08)
+  );
+  // Clay cup, bowl and two shells on the floor.
+  bag.add('clay', clayBowlGeometry(0.55, 921).translate(21.75, y0 + 0.05, 2.95));
+  bag.add('clayDark', clayBowlGeometry(0.78, 922).translate(20.95, y0 + 0.06, 4.2));
+  bag.add('shell', shellGeometry(0.8, 931).rotateY(1.4).translate(22.25, y0 + 0.05, 4.05));
+  bag.add('shell', shellGeometry(0.65, 932).rotateY(0.3).translate(21.3, y0 + 0.04, 3.7));
+  // Hanging herb bundle from the ceiling.
+  const herbAnchor = new THREE.Vector3(21.9, y1 - 0.12, 4.35);
+  bagStrut(bag, 'rope', new THREE.Vector3(herbAnchor.x, y1, herbAnchor.z), new THREE.Vector3(herbAnchor.x, herbAnchor.y - 0.16, herbAnchor.z), 0.006, '#947a4e', 3, 0.04);
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * TAU;
+    const tip = new THREE.Vector3(herbAnchor.x + Math.cos(a) * 0.09, herbAnchor.y - 0.36 - rng() * 0.1, herbAnchor.z + Math.sin(a) * 0.09);
+    bagStrut(bag, 'bamboo', new THREE.Vector3(herbAnchor.x, herbAnchor.y - 0.16, herbAnchor.z), tip, 0.005, '#8d8248', 3, 0.04);
+    const leaf = new THREE.BufferGeometry();
+    const w = 0.03;
+    leaf.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(
+        [tip.x - w, tip.y, tip.z, tip.x + 0.06, tip.y - 0.09, tip.z + 0.03, tip.x + w, tip.y, tip.z],
+        3
+      )
+    );
+    leaf.setAttribute('uv', new THREE.Float32BufferAttribute([0.08, 0.1, 0.9, 0.6, 0.1, 0.9], 2));
+    leaf.computeVertexNormals();
+    bag.add('leaf', leaf);
+  }
+  // Two shells hanging from the ceiling near the entrance.
+  for (let i = 0; i < 2; i++) {
+    const x = 21.25 + i * 0.9;
+    bagStrut(bag, 'rope', new THREE.Vector3(x, y1, 5.25), new THREE.Vector3(x, y1 - 0.55, 5.25), 0.005, '#947a4e', 3, 0.04);
+    bag.add('shell', shellGeometry(0.55 + i * 0.1, 941 + i).rotateX(Math.PI).translate(x, y1 - 0.58, 5.25));
+  }
+  void materials;
+}
+
+/** Static extras: nook table + awning, top windbreak + rack frame, brazier. */
+function buildExpandedProps(bag, rng) {
+  // ---- mid nook low table, tucked against the boulder-side edge ----
+  const tx = 19.9;
+  const tz = 6.36;
+  bag.add('drift', box(0.78, 0.06, 0.48, tx, MID_Y + 0.4, tz, 0.01, 0.08, 0, '#a58c68', 0.05));
+  bag.add('drift', box(0.62, 0.05, 0.37, tx + 0.06, MID_Y + 0.45, tz - 0.05, -0.02, -0.1, 0.02, '#b29873', 0.04));
+  for (const [ox, oz] of [
+    [-0.28, -0.16],
+    [0.28, -0.14],
+    [0.02, 0.19],
+  ]) {
+    bagStrut(bag, 'drift', new THREE.Vector3(tx + ox * 1.25, MID_Y, tz + oz * 1.25), new THREE.Vector3(tx + ox, MID_Y + 0.37, tz + oz), 0.04, '#947d5b', 5, 0.05);
+  }
+  bag.add('clay', clayBowlGeometry(0.9, 1001).translate(tx - 0.2, MID_Y + 0.46, tz + 0.06));
+  bag.add('clay', gourdsGeometry(1.0).rotateZ(1.25).translate(tx + 0.18, MID_Y + 0.5, tz - 0.05));
+  bag.add('shell', shellGeometry(0.8, 1002).rotateY(0.6).translate(tx + 0.02, MID_Y + 0.45, tz + 0.15));
+  // Small fire bowl (unlit) on the nook floor, in the north-west corner.
+  bag.add('rock', stoneBlob({ detail: 1, sx: 0.2, sy: 0.08, sz: 0.2, seed: 1010, jag: 1.5, x: 19.02, y: MID_Y + 0.055, z: 6.32, color: '#5b5c52' }));
+  bag.add('clayDark', clayBowlGeometry(0.55, 1011).translate(19.02, MID_Y + 0.11, 6.32));
+
+  // ---- nook awning: thatch roof carrying both poles on the south edge ----
+  const poleA = new THREE.Vector3(19.28, MID_Y, 7.86);
+  const poleB = new THREE.Vector3(20.78, MID_Y, 7.86);
+  for (const [p, stay] of [
+    [poleA, new THREE.Vector3(19.32, MID_Y + 0.55, 8.72)],
+    [poleB, new THREE.Vector3(21.05, MID_Y + 0.6, 7.3)],
+  ]) {
+    bagStrut(bag, 'bamboo', new THREE.Vector3(p.x, MID_Y - 0.02, p.z), new THREE.Vector3(p.x, MID_Y + 2.62, p.z), 0.038, '#a28b5f', 6, 0.05);
+    bagStrut(bag, 'rope', new THREE.Vector3(p.x, MID_Y + 2.4, p.z), stay, 0.012, '#947a4e', 3, 0.04);
+    bag.add('rock', stoneBlob({ detail: 1, sx: 0.14, sy: 0.2, sz: 0.14, seed: 1020 + p.x, jag: 1.4, x: p.x, y: MID_Y + 0.06, z: p.z, color: '#5d5e54' }));
+  }
+  bagStrut(bag, 'bamboo', new THREE.Vector3(19.28, MID_Y + 2.58, 7.82), new THREE.Vector3(20.78, MID_Y + 2.58, 7.82), 0.03, '#a28b5f', 5, 0.05);
+  // Tie the free north edge of the awning back to the boulder with two ropes.
+  bagStrut(bag, 'rope', new THREE.Vector3(19.3, MID_Y + 2.58, 6.2), new THREE.Vector3(19.55, MID_Y + 2.05, 5.9), 0.012, '#947a4e', 3, 0.04);
+  bagStrut(bag, 'rope', new THREE.Vector3(20.7, MID_Y + 2.58, 6.2), new THREE.Vector3(20.45, MID_Y + 2.05, 5.9), 0.012, '#947a4e', 3, 0.04);
+  addQuadGrid(
+    bag,
+    'thatch',
+    7,
+    6,
+    (i, j) => {
+      const u = i / 7;
+      const v = j / 6;
+      const x = 19.2 + u * 1.62;
+      const z = 6.18 + v * 1.7;
+      const sag = Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * 0.12;
+      return new THREE.Vector3(x + Math.sin(v * 4 + u * 2) * 0.03, MID_Y + 2.66 - sag + u * 0.06, z);
+    },
+    (i, j) => [(i / 7) * 1.62, (j / 6) * 1.7],
+    colorFnFrom(['#a89560', '#95824f', '#b3a06c'], rng, 0.09),
+    true
+  );
+  // Loose leaf tips on the little awning so it reads as gathered thatch.
+  for (let i = 0; i < 16; i++) {
+    const u = rng();
+    const v = rng();
+    const x = 19.24 + u * 1.56;
+    const z = 6.2 + v * 1.64;
+    const len = 0.34 + rng() * 0.34;
+    const wid = 0.11 + rng() * 0.12;
+    const tilt = (rng() - 0.5) * 0.14;
+    const y = MID_Y + 2.68 - Math.sin(u * Math.PI) * Math.sin(v * Math.PI) * 0.1 - 0.02;
+    addQuadGrid(
+      bag,
+      'thatch',
+      2,
+      1,
+      (a, b) => {
+        const t = a / 2;
+        const side = b - 0.5;
+        return new THREE.Vector3(x + t * len, y - t * 0.04 + tilt * t, z + side * wid * (1 - t * 0.4));
+      },
+      (a, b) => [a * len * 0.5, b * wid + i * 0.17],
+      colorFnFrom(['#b09a67', '#988654', '#a79260'], rng, 0.1)
+    );
+  }
+
+  // ---- top terrace: drying rack along the north edge, brazier, bench ----
+  const rackZ = 8.55;
+  for (const x of [18.15, 19.5]) {
+    bagStrut(bag, 'drift', new THREE.Vector3(x, TOP_Y - 0.02, rackZ), new THREE.Vector3(x + 0.03, TOP_Y + 1.45, rackZ), 0.038, '#97805d', 5, 0.05);
+    bag.add('rope', knotAt(x + 0.02, TOP_Y + 1.36, rackZ, 0.05, 0.012));
+  }
+  bagStrut(bag, 'bamboo', new THREE.Vector3(18.1, TOP_Y + 1.42, rackZ), new THREE.Vector3(19.55, TOP_Y + 1.42, rackZ), 0.024, '#a38d61', 5, 0.05);
+  bagStrut(bag, 'rope', new THREE.Vector3(18.15, TOP_Y + 1.34, rackZ + 0.02), new THREE.Vector3(19.5, TOP_Y + 1.36, rackZ - 0.02), 0.01, '#947a4e', 3, 0.04);
+  // Stone brazier on the west edge, out of the centre path.
+  bag.add('rock', stoneBlob({ detail: 2, sx: 0.24, sy: 0.17, sz: 0.24, seed: 1101, jag: 1.6, x: 17.35, y: TOP_Y + 0.08, z: 8.98, color: '#5c5d53' }));
+  bag.add('rock', stoneBlob({ detail: 1, sx: 0.16, sy: 0.06, sz: 0.16, seed: 1102, jag: 1.4, x: 17.35, y: TOP_Y + 0.19, z: 8.98, color: '#2a2b27' }));
+  // Driftwood bench along the west rail.
+  bag.add('drift', box(0.34, 0.06, 1.1, 17.42, TOP_Y + 0.42, 9.9, 0, 0.04, 0, '#a08964', 0.05));
+  for (const z of [9.4, 10.4]) {
+    bagStrut(bag, 'drift', new THREE.Vector3(17.42, TOP_Y - 0.02, z), new THREE.Vector3(17.42, TOP_Y + 0.4, z), 0.035, '#8f7a58', 5, 0.05);
+  }
+
+  // ---- a few extra movable-looking prop spots on the lower ledge edges ----
+  bag.add('clay', clayJarGeometry(0.8).translate(18.55, LEDGE_Y + 0.02, 8.78));
+  bag.add('clayDark', clayBowlGeometry(0.9, 1110).translate(18.28, LEDGE_Y + 0.06, 8.86));
+  bag.add('rope', new THREE.TorusGeometry(0.22, 0.02, 5, 14).rotateX(Math.PI / 2).translate(18.7, LEDGE_Y + 0.03, 8.5));
+  void rng;
+}
+
+/** Hanging lantern over the mid nook: statics here, flame/light at assembly. */
+function buildNookHangingLantern(bag) {
+  const x = 19.6;
+  const z = 6.6;
+  const baseY = MID_Y + 2.0;
+  bagStrut(bag, 'rope', new THREE.Vector3(x, MID_Y + 2.6, z), new THREE.Vector3(x, baseY + 0.34, z), 0.008, '#947a4e', 3, 0.04);
+  bagCyl(bag, 'drift', 0.085, 0.095, 0.022, 10, x, baseY + 0.011, z, 0, 0, 0, '#9a8360', 0.04);
+  for (const [sx, sz] of [
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ]) {
+    bagStrut(
+      bag,
+      'bamboo',
+      new THREE.Vector3(x + sx * 0.062, baseY, z + sz * 0.062),
+      new THREE.Vector3(x + sx * 0.05, baseY + 0.3, z + sz * 0.05),
+      0.008,
+      '#a58d60',
+      4,
+      0.04
+    );
+  }
+  bagCyl(bag, 'drift', 0.068, 0.058, 0.02, 10, x, baseY + 0.31, z, 0, 0, 0, '#9a8360', 0.04);
+  const handle = new THREE.TorusGeometry(0.045, 0.007, 4, 10);
+  attachColor(handle, '#967c50', 0.04);
+  handle.rotateX(Math.PI / 2);
+  handle.translate(x, baseY + 0.345, z);
+  bag.add('rope', handle);
+  const shell = new THREE.CylinderGeometry(0.052, 0.06, 0.22, 10, 1, true);
+  attachColor(shell, '#e6c898', 0.02);
+  shell.translate(x, baseY + 0.16, z);
+  bag.add('lanternShell', shell);
+  bagCyl(bag, 'candle', 0.026, 0.03, 0.075, 8, x, baseY + 0.062, z, 0, 0, 0, '#e0caa0', 0.02);
+  bagCyl(bag, 'candle', 0.004, 0.004, 0.018, 4, x, baseY + 0.108, z, 0, 0, 0, '#3d332a', 0.02);
+  return new THREE.Vector3(x, baseY + 0.12, z);
+}
+
+
+function buildStoolProp(materials, seed, name) {
+  const group = new THREE.Group();
+  group.name = name;
+  group.userData = { kind: 'stool', movable: true };
+  const rng = rngFor(seed);
+  const geos = [];
+  geos.push(cylinder(0.21, 0.19, 0.05, 12, 0, 0.43, 0, 0, 0.04, 0, '#b29872', 0.05));
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * TAU + 0.4;
+    geos.push(
+      cylinder(
+        0.022,
+        0.03,
+        0.42,
+        5,
+        Math.cos(a) * 0.13,
+        0.21,
+        Math.sin(a) * 0.13,
+        Math.sin(a) * 0.07,
+        0,
+        -Math.cos(a) * 0.07,
+        '#9b8158',
+        0.05
+      )
+    );
+  }
+  const woodMesh = propMesh(geos, materials.drift, name + '-wood');
+  if (woodMesh) group.add(woodMesh);
+  const ropeGeos = [];
+  for (let i = 0; i < 4; i++) {
+    const tor = new THREE.TorusGeometry(0.2 - i * 0.012, 0.01, 4, 14);
+    attachColor(tor, '#9a8359', 0.05);
+    tor.rotateX(Math.PI / 2);
+    tor.translate(0, 0.44 + i * 0.012, 0);
+    ropeGeos.push(tor);
+  }
+  const ropeMesh = propMesh(ropeGeos, materials.rope, name + '-rope');
+  if (ropeMesh) group.add(ropeMesh);
+  group.rotation.y = rng() * TAU;
+  return group;
+}
+
+/** A woven basket prop with a few gourds inside. */
+function buildBasketProp(materials, seed, name, scale = 1) {
+  const group = new THREE.Group();
+  group.name = name;
+  group.userData = { kind: 'basket', movable: true };
+  const basket = new THREE.Mesh(basketGeometry(scale, seed), materials.weave);
+  basket.castShadow = true;
+  basket.receiveShadow = true;
+  group.add(basket);
+  const fillGeos = [];
+  for (let i = 0; i < 2; i++) {
+    const c = coconutGeometry(0.9, seed + i * 3);
+    c.translate((i - 0.5) * 0.09, 0.1 * scale, (i - 0.5) * 0.06);
+    fillGeos.push(c);
+  }
+  const fill = propMesh(fillGeos, materials.drift, name + '-fill');
+  if (fill) group.add(fill);
+  return group;
+}
+
+/** A small carried clay-and-bamboo lantern (root can make it interactive). */
+function buildHandLantern(materials, rng, name) {
+  const group = new THREE.Group();
+  group.name = name;
+  group.userData = { kind: 'lantern', movable: true, lit: true };
+  const statics = [];
+  statics.push(cylinder(0.07, 0.078, 0.02, 10, 0, 0.01, 0, 0, 0, 0, '#9a8360', 0.05));
+  for (const [sx, sz] of [
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+    [1, 1],
+  ]) {
+    statics.push(cylinder(0.007, 0.007, 0.24, 4, sx * 0.05, 0.14, sz * 0.05, 0, 0, 0, '#a58d60', 0.04));
+  }
+  statics.push(cylinder(0.062, 0.052, 0.02, 10, 0, 0.27, 0, 0, 0, 0, '#9a8360', 0.05));
+  const handle = new THREE.TorusGeometry(0.045, 0.008, 4, 10);
+  attachColor(handle, '#967c50', 0.04);
+  handle.rotateX(Math.PI / 2);
+  handle.translate(0, 0.29, 0);
+  statics.push(handle);
+  const frame = propMesh(statics, materials.drift, name + '-frame');
+  if (frame) group.add(frame);
+  const shell = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.064, 0.2, 10, 1, true), materials.lanternShell);
+  shell.position.y = 0.14;
+  shell.castShadow = false;
+  group.add(shell);
+  const wax = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.03, 0.06, 8), materials.candle);
+  wax.position.y = 0.08;
+  wax.castShadow = false;
+  group.add(wax);
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.07, 6), materials.ember);
+  flame.position.y = 0.13;
+  flame.castShadow = false;
+  group.add(flame);
+  const haloMat = materials.lanternGlow.clone();
+  haloMat.opacity = 0.18;
+  const halo = new THREE.Sprite(haloMat);
+  halo.scale.setScalar(0.32);
+  halo.position.y = 0.13;
+  group.add(halo);
+  group.userData.flame = flame;
+  group.userData.halo = halo;
+  group.userData.phase = rng() * TAU;
+  return group;
+}
+
+/** Nook shell chime hanging from the sailcloth awning. */
+function buildNookChime(materials, rng) {
+  const group = new THREE.Group();
+  group.name = 'refuge-chime-nook';
+  group.userData = { kind: 'chime' };
+  group.position.set(20.75, MID_Y + 2.65, 7.65);
+  const bambooParts = [];
+  const shellParts = [];
+  const ring = new THREE.TorusGeometry(0.07, 0.009, 3, 9);
+  attachColor(ring, '#967a4e', 0.04);
+  ring.rotateX(Math.PI / 2);
+  bambooParts.push(ring);
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * TAU + 0.4;
+    const ox = Math.cos(a) * 0.06;
+    const oz = Math.sin(a) * 0.06;
+    const len = 0.38 + i * 0.1;
+    bambooParts.push(strut(new THREE.Vector3(ox, 0, oz), new THREE.Vector3(ox, -len, oz), 0.006, '#8f7a4e', 3, 0.04));
+    const tube = new THREE.CylinderGeometry(0.015, 0.017, 0.16 + i * 0.02, 6, 1, true);
+    attachColor(tube, i % 2 ? '#a89262' : '#958154', 0.05);
+    tube.translate(ox, -0.22 - i * 0.03, oz);
+    bambooParts.push(tube);
+    const sh = shellGeometry(0.72 - i * 0.08, 1200 + i);
+    sh.rotateX(1.2);
+    sh.translate(ox, -len - 0.02, oz);
+    shellParts.push(sh);
+  }
+  const bambooMesh = propMesh(bambooParts, materials.bamboo, 'refuge-chime-nook-bamboo');
+  if (bambooMesh) group.add(bambooMesh);
+  const shellMesh = propMesh(shellParts, materials.shell, 'refuge-chime-nook-shells');
+  if (shellMesh) group.add(shellMesh);
+  group.userData.phase = rng() * TAU;
+  return group;
+}
+
+/** Fish and herbs hanging from the top-terrace drying rack. */
+function buildDryingHangings(materials, rng) {
+  const group = new THREE.Group();
+  group.name = 'refuge-drying-hangings';
+  group.userData = { kind: 'drying' };
+  group.position.set(18.82, TOP_Y + 1.4, 8.55);
+  const ropeGeos = [];
+  const fishGeos = [];
+  const leafGeos = [];
+  for (let i = 0; i < 3; i++) {
+    const ox = -0.62 + i * 0.56;
+    const len = 0.24 + (i % 2) * 0.1;
+    ropeGeos.push(strut(new THREE.Vector3(ox, 0, 0), new THREE.Vector3(ox, -len, 0), 0.006, '#947a4e', 3, 0.04));
+    if (i === 1) {
+      const fish = fishGeometry(0.85);
+      fish.translate(ox, -len - 0.22, 0);
+      fishGeos.push(fish);
+    } else {
+      // herb bundle: stems and a few leaf blades
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * TAU + i;
+        const tip = new THREE.Vector3(ox + Math.cos(a) * 0.08, -len - 0.3 - rng() * 0.08, Math.sin(a) * 0.08);
+        ropeGeos.push(strut(new THREE.Vector3(ox, -len, 0), tip, 0.005, '#8d8248', 3, 0.04));
+        const leaf = new THREE.BufferGeometry();
+        const w = 0.03;
+        leaf.setAttribute('position', new THREE.Float32BufferAttribute([tip.x - w, tip.y, tip.z, tip.x + 0.06, tip.y - 0.08, tip.z + 0.03, tip.x + w, tip.y, tip.z], 3));
+        leaf.setAttribute('uv', new THREE.Float32BufferAttribute([0.08, 0.1, 0.9, 0.6, 0.1, 0.9], 2));
+        leaf.computeVertexNormals();
+        leafGeos.push(leaf);
+      }
+    }
+  }
+  const ropeMesh = propMesh(ropeGeos, materials.rope, 'refuge-drying-strings');
+  if (ropeMesh) group.add(ropeMesh);
+  if (fishGeos.length) {
+    const fishMesh = propMesh(fishGeos, materials.fish, 'refuge-drying-fish');
+    if (fishMesh) group.add(fishMesh);
+  }
+  if (leafGeos.length) {
+    const leafMesh = propMesh(leafGeos, materials.leaf, 'refuge-drying-herbs');
+    if (leafMesh) group.add(leafMesh);
+  }
+  group.userData.phase = rng() * TAU;
+  return group;
+}
+
+/** A loose shell prop (root can make it interactive). */
+function buildShellProp(materials, seed, name, scale = 1.1) {
+  const group = new THREE.Group();
+  group.name = name;
+  group.userData = { kind: 'shell', movable: true };
+  const mesh = new THREE.Mesh(shellGeometry(scale, seed), materials.shell);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.rotation.y = seed;
+  group.add(mesh);
+  return group;
+}
+
+/** Explicit walkable-surface data for multi-level player movement. */
+function buildWalkData() {
+  return {
+    note:
+      'World-space walk data. Each level has flat groundY rectangles; ramps interpolate groundY linearly along one axis. ' +
+      'All rectangles are inclusive and already inset from edges. Player radius 0.27, standing eye height 1.64.',
+    landing: { x: 15.2, z: 3.0, y: LEDGE_Y },
+    bridgeApproach: { rect: { minX: 4.85, maxX: 15.4, minZ: 2.3, maxZ: 3.7 }, y: LEDGE_Y },
+    levels: [
+      {
+        id: 'lower',
+        groundY: LEDGE_Y,
+        ceilingY: null,
+        areas: [
+          { id: 'lowerLedge', minX: 14.9, maxX: 21.6, minZ: 0.3, maxZ: 6.3 },
+          { id: 'lowerWestCorridor', minX: 15.72, maxX: 16.35, minZ: 5.5, maxZ: 9.0 },
+          { id: 'lowerSouthDeck', minX: 16.35, maxX: 18.75, minZ: 7.55, maxZ: 9.0 },
+          { id: 'lowerSouthDeckEast', minX: 18.75, maxX: 20.5, minZ: 8.0, maxZ: 9.0 },
+          { id: 'lowerSouthDeckEastTip', minX: 20.5, maxX: 21.25, minZ: 8.0, maxZ: 8.3 },
+        ],
+      },
+      {
+        id: 'shelterFloor',
+        groundY: FLOOR_Y,
+        ceilingY: { min: 10.0, max: 10.95, note: 'sloped thatch underside' },
+        areas: [{ id: 'shelterFloor', minX: 16.3, maxX: 19.95, minZ: 0.42, maxZ: 5.75 }],
+      },
+      {
+        id: 'mid',
+        groundY: MID_Y,
+        ceilingY: null,
+        areas: [
+          { id: 'midNook', minX: 18.8, maxX: 20.95, minZ: 6.05, maxZ: 7.85 },
+          { id: 'midBalcony', minX: 20.95, maxX: 22.65, minZ: 5.6, maxZ: 7.25 },
+          { id: 'midEastLink', minX: 20.95, maxX: 22.65, minZ: 7.25, maxZ: 7.95 },
+        ],
+      },
+      {
+        id: 'top',
+        groundY: TOP_Y,
+        ceilingY: null,
+        note: 'exposed lookout; widened seaward overhang; low sparse hand-rope rail',
+        areas: [
+          { id: 'topTerrace', minX: 17.05, maxX: 20.95, minZ: 8.35, maxZ: 9.4 },
+          { id: 'topTerraceSouth', minX: 17.05, maxX: 20.2, minZ: 9.4, maxZ: 10.85 },
+        ],
+      },
+      {
+        id: 'cave',
+        groundY: CAVE.floorY,
+        ceilingY: { min: CAVE.ceilingY - 0.1, max: CAVE.ceilingY + 0.08, note: '2.2 m cave ceiling' },
+        areas: [
+          { id: 'cavePassage', minX: 21.0, maxX: 22.65, minZ: 4.55, maxZ: 5.6 },
+          { id: 'caveChamber', minX: 20.7, maxX: 22.8, minZ: 2.85, maxZ: 4.55 },
+        ],
+      },
+    ],
+    ramps: [
+      {
+        id: 'stairsLowerToMid',
+        kind: 'stairs',
+        axis: 'x',
+        area: { minX: 16.3, maxX: 18.85, minZ: 6.55, maxZ: 7.45 },
+        from: 16.3,
+        to: 18.85,
+        fromY: LEDGE_Y + 0.02,
+        toY: MID_Y,
+        run: 2.55,
+        rise: 1.58,
+        steps: 14,
+        clearanceY: null,
+      },
+      {
+        id: 'stairsMidToMidLanding',
+        kind: 'stairs',
+        axis: 'z',
+        area: { minX: 21.45, maxX: 22.2, minZ: 7.95, maxZ: 9.4 },
+        from: 7.95,
+        to: 9.4,
+        fromY: MID_Y,
+        toY: LANDING_MID_Y,
+        run: 1.45,
+        rise: 1.1,
+        steps: 7,
+        clearanceY: null,
+      },
+      {
+        id: 'midLanding',
+        kind: 'landing',
+        groundY: LANDING_MID_Y,
+        area: { minX: 21.45, maxX: 22.2, minZ: 9.4, maxZ: 10.2 },
+      },
+      {
+        id: 'stairsMidLandingToTop',
+        kind: 'stairs',
+        axis: 'x',
+        area: { minX: 20.2, maxX: 21.45, minZ: 9.4, maxZ: 10.2 },
+        from: 21.45,
+        to: 20.2,
+        fromY: LANDING_MID_Y,
+        toY: TOP_Y,
+        run: 1.25,
+        rise: TOP_Y - LANDING_MID_Y,
+        steps: 8,
+        clearance: null,
+        note: 'lashed stair from the landing up into the south-east corner of the top terrace',
+      },
+    ],
+    cave: {
+      floorY: CAVE.floorY,
+      ceilingY: CAVE.ceilingY,
+      height: CAVE.ceilingY - CAVE.floorY,
+      mouth: { minX: CAVE.mouthMinX, maxX: CAVE.mouthMaxX, z: 5.72, yMin: CAVE.floorY, yMax: CAVE.ceilingY },
+      entranceFrom: 'midBalcony',
+      path: 'midBalcony (z>5.6) -> cavePassage -> caveChamber',
+      chamber: { minX: 20.7, maxX: 22.8, minZ: 2.85, maxZ: 4.55 },
+    },
+    ceilings: [
+      { id: 'shelterThatch', minX: 16.25, maxX: 20.1, minZ: 0.4, maxZ: 5.75, minY: 10.0, maxY: 10.95 },
+      { id: 'nookAwning', minX: 19.15, maxX: 20.85, minZ: 6.1, maxZ: 7.95, minY: 11.95, maxY: 12.7 },
+      { id: 'caveCeiling', minX: 20.55, maxX: 22.95, minZ: 2.7, maxZ: 5.78, minY: CAVE.ceilingY - 0.1, maxY: CAVE.ceilingY + 0.08 },
+    ],
+    connections: [
+      { from: 'lower', to: 'stairsLowerToMid', at: { x: 16.3, z: 7.0, y: LEDGE_Y } },
+      { from: 'stairsLowerToMid', to: 'mid', at: { x: 18.85, z: 7.0, y: MID_Y } },
+      { from: 'mid', to: 'cave', at: { x: 21.8, z: 5.62, y: MID_Y } },
+      { from: 'mid', to: 'stairsMidToMidLanding', at: { x: 21.8, z: 7.95, y: MID_Y } },
+      { from: 'stairsMidToMidLanding', to: 'midLanding', at: { x: 21.8, z: 9.4, y: LANDING_MID_Y } },
+      { from: 'midLanding', to: 'stairsMidLandingToTop', at: { x: 21.45, z: 9.8, y: LANDING_MID_Y } },
+      { from: 'stairsMidLandingToTop', to: 'top', at: { x: 20.2, z: 9.8, y: TOP_Y } },
+    ],
+    bounds: { minX: 14.9, maxX: 22.95, minZ: 0.3, maxZ: 10.85, minY: LEDGE_Y, maxY: TOP_Y },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Assembly
+// ---------------------------------------------------------------------------
+
+export const REFUGE = {
+  deckY: LEDGE_Y,
+  ledge: {
+    minX: 14.9,
+    maxX: 21.7,
+    minZ: 0.3,
+    maxZ: 6.3,
+    surfaceY: LEDGE_Y,
+  },
+  landing: { x: 15.2, z: 3.0, clearMinX: 15.0, clearMaxX: 15.8, clearMinZ: 2.2, clearMaxZ: 3.8 },
+  boulder: { x: BOULDER.x, z: BOULDER.z, topY: BOULDER.topY },
+  shelter: { minX: 16.2, maxX: 20.2, minZ: SHELTER.minZ, maxZ: SHELTER.maxZ, floorY: SHELTER.floorY },
+  bed: { x: 19.28, z: 1.52 },
+  table: { x: 17.2, z: 2.42 },
+  raft: { x: 12.0, z: 8.2 },
+  levels: { lower: LEDGE_Y, mid: MID_Y, midLanding: LANDING_MID_Y, top: TOP_Y },
+  cave: {
+    minX: CAVE.minX,
+    maxX: CAVE.maxX,
+    minZ: CAVE.minZ,
+    maxZ: CAVE.maxZ,
+    floorY: CAVE.floorY,
+    ceilingY: CAVE.ceilingY,
+    mouthMinX: CAVE.mouthMinX,
+    mouthMaxX: CAVE.mouthMaxX,
+  },
+  southShelf: {
+    cx: SOUTH_SHELF.cx,
+    cz: SOUTH_SHELF.cz,
+    rx: SOUTH_SHELF.rx,
+    rz: SOUTH_SHELF.rz,
+    surfaceY: LEDGE_Y,
+  },
+};
+
+/**
+ * Build the boulder refuge.
+ *
+ * @param {Object} sharedMaterials materials from world/materials.js (rock, moss,
+ *   rope and timber are reused when present; the rest are made locally).
+ * @returns {{group: THREE.Group, update: Function, anchors: Object, lights: Object, colliders: Array}}
+ */
+export function createRefuge(sharedMaterials = {}, textureBundleIn = null) {
+  void textureBundleIn;
+  const materials = createRefugeMaterials(sharedMaterials || {});
+  const rng = rngFor(0x5eaf);
+  const group = new THREE.Group();
+  group.name = 'boulder-refuge';
+
+  const bag = new RefugeBag();
+  buildBoulder(bag);
+  buildBoulderShoulders(bag);
+  buildBoulderDressing(bag);
+  buildBoulderLife(bag);
+  buildLedge(bag);
+  buildShelterFloor(bag);
+  buildShelterFrame(bag);
+  buildRoof(bag, rng);
+  buildWalls(bag, rng);
+  const bed = buildBed(bag, rng);
+  const table = buildTable(bag, rng);
+  const bedCandlePos = buildBedCandle(bag, rng);
+  buildHearth(bag, rng);
+  buildClutter(bag, rng);
+  buildSouthShelf(bag);
+  buildTerraces(bag);
+  buildCave(bag, materials, rng);
+  buildExpandedProps(bag, rng);
+  const nookLanternPos = buildNookHangingLantern(bag);
+  const landingLantern = buildLandingLantern(bag, rng);
+  buildTarpPatch(bag, group, materials);
+  bag.build(materials, group, { cast: true, receive: true });
+
+  // Fluttering things (kept out of the merged batch so they can move).
+  const fringe = buildEaveFringe(materials, rng);
+  fringe.forEach((g) => group.add(g));
+  const fish = buildHangingFish(materials, rng);
+  fish.forEach((g) => group.add(g));
+  const herbs = buildHerbBundles(materials, rng);
+  herbs.forEach((g) => group.add(g));
+  const chime = buildChime(materials, rng);
+  group.add(chime);
+  const vines = buildVines(materials, rng);
+  vines.forEach((g) => group.add(g));
+  group.add(buildFerns(materials));
+
+  // Interactive handmade props on the new levels (separate groups so the root
+  // can pick them up, inspect them or move them).
+  const midStool = buildStoolProp(materials, 2001, 'refuge-stool-mid');
+  midStool.position.set(20.62, MID_Y, 7.62);
+  group.add(midStool);
+  const topStool = buildStoolProp(materials, 2002, 'refuge-stool-top');
+  topStool.position.set(17.45, TOP_Y, 10.2);
+  group.add(topStool);
+  const midBasket = buildBasketProp(materials, 2101, 'refuge-basket-mid', 0.9);
+  midBasket.position.set(20.55, MID_Y, 6.3);
+  group.add(midBasket);
+  const topBasket = buildBasketProp(materials, 2102, 'refuge-basket-top', 0.85);
+  topBasket.position.set(20.7, TOP_Y, 8.62);
+  group.add(topBasket);
+  const caveBasket = buildBasketProp(materials, 2103, 'refuge-basket-cave', 0.7);
+  caveBasket.position.set(20.82, MID_Y, 4.15);
+  group.add(caveBasket);
+  const topLantern = buildHandLantern(materials, rng, 'refuge-lantern-top');
+  topLantern.scale.setScalar(1.15);
+  topLantern.position.set(18.35, TOP_Y + 0.01, 10.78);
+  group.add(topLantern);
+  const shellMid = buildShellProp(materials, 2201, 'refuge-shell-mid', 1.2);
+  shellMid.position.set(22.55, MID_Y + 0.02, 6.9);
+  group.add(shellMid);
+  const shellTop = buildShellProp(materials, 2202, 'refuge-shell-top', 1.05);
+  shellTop.position.set(20.8, TOP_Y + 0.02, 9.3);
+  group.add(shellTop);
+  const nookChime = buildNookChime(materials, rng);
+  group.add(nookChime);
+  const dryings = buildDryingHangings(materials, rng);
+  group.add(dryings);
+
+  // Raft, ladder and their mooring rope.
+  const raft = buildRaft(materials, rng);
+  group.add(raft.group);
+  group.add(buildRopeLadder(materials, rng));
+  const mooring = new THREE.QuadraticBezierCurve3(
+    new THREE.Vector3(11.55, 0.22, 8.55),
+    new THREE.Vector3(12.9, 0.4, 7.9),
+    new THREE.Vector3(14.06, 0.8, 7.1)
+  );
+  const mooringMesh = new THREE.Mesh(new THREE.TubeGeometry(mooring, 12, 0.018, 4, false), materials.rope);
+  mooringMesh.name = 'refuge-mooring-rope';
+  group.add(mooringMesh);
+
+  // Candle lantern on the table: the hero warm light on this side of the bay.
+  const candle = createFlame(materials, new THREE.Vector3(table.lantern.x, table.lantern.y, table.lantern.z), rng, {
+    scale: 1.0,
+    color: '#ffb066',
+    intensity: 4.2,
+    distance: 6.4,
+  });
+  group.add(candle.group);
+
+  // Second, smaller clay candle by the bed.
+  const bedCandle = createFlame(materials, new THREE.Vector3(bedCandlePos.x, bedCandlePos.y, bedCandlePos.z), rng, {
+    scale: 0.7,
+    color: '#ff9a4e',
+    intensity: 1.8,
+    distance: 3.6,
+  });
+  group.add(bedCandle.group);
+
+  // A small candle lantern on the post beside the bridge landing, so the last
+  // few metres of the crossing have a warm mark to aim at.
+  const entryCandle = createFlame(materials, new THREE.Vector3(landingLantern.x, landingLantern.y, landingLantern.z), rng, {
+    scale: 0.8,
+    color: '#ffab5e',
+    intensity: 2.8,
+    distance: 4.8,
+  });
+  entryCandle.light.name = 'refuge-entry-light';
+  group.add(entryCandle.group);
+
+  // Hanging lantern over the mid nook (statics were merged with the deck).
+  const nookLantern = createFlame(materials, nookLanternPos, rng, {
+    scale: 0.78,
+    color: '#ffb268',
+    intensity: 2.6,
+    distance: 4.6,
+  });
+  nookLantern.light.name = 'refuge-nook-light';
+  group.add(nookLantern.group);
+
+  // Low warm candle inside the cave.
+  const caveCandle = createFlame(materials, new THREE.Vector3(22.55, MID_Y + 0.45, 3.3), rng, {
+    scale: 0.6,
+    color: '#ff9c4c',
+    intensity: 2.6,
+    distance: 3.9,
+  });
+  caveCandle.light.name = 'refuge-cave-light';
+  group.add(caveCandle.group);
+
+  // The fire pit's glow (no light of its own, the candles carry the light).
+  const fireGlowMat = materials.fireGlow.clone();
+  const fireGlow = new THREE.Sprite(fireGlowMat);
+  fireGlow.position.set(18.0, SHELTER.floorY + 0.42, 4.55);
+  fireGlow.scale.setScalar(1.6);
+  group.add(fireGlow);
+
+  // -------------------------------------------------------------------------
+  // Animation
+  // -------------------------------------------------------------------------
+  let clock = 0;
+  const fringeCount = fringe.length;
+  const fishCount = fish.length;
+  const herbCount = herbs.length;
+  const vineCount = vines.length;
+  const raftBaseY = raft.baseY;
+
+  const update = (dt, { time, wind = 0.7, rain = 0.8, flash = 0 } = {}) => {
+    clock += dt;
+    const t = time == null ? clock : time;
+    const windAmt = clamp(wind, 0, 1.6);
+    const flashAmt = clamp(flash, 0, 1);
+
+    // Candles: slow breathing plus a fast tiny flutter, never a strobe.
+    for (const c of [candle, bedCandle, entryCandle, nookLantern, caveCandle]) {
+      const p = c.phase;
+      const fl = 0.86 + Math.sin(t * 8.3 + p) * 0.07 + Math.sin(t * 19.7 + p * 1.7) * 0.035 + Math.sin(t * 3.1 + p) * 0.02;
+      c.flame.scale.set(1 + fl * 0.16, 0.82 + fl * 0.32, 1 + fl * 0.16);
+      c.flame.rotation.y = Math.sin(t * 2.2 + p) * 0.4;
+      c.light.intensity = c.baseIntensity * (0.86 + fl * 0.18) * (1 - rain * 0.08);
+      c.halo.material.opacity = (0.2 + fl * 0.08) * (1 + flashAmt * 0.1);
+    }
+
+    // Eave leaf fringe.
+    for (let i = 0; i < fringeCount; i++) {
+      const g = fringe[i];
+      const p = g.userData.phase;
+      g.rotation.x = Math.sin(t * 2.4 + p) * 0.026 * windAmt;
+      g.rotation.z = Math.sin(t * 3.3 + p * 1.4) * 0.018 * windAmt + windAmt * 0.01;
+    }
+
+    // Swaying fish, herbs, chime and vines.
+    for (let i = 0; i < fishCount; i++) {
+      const g = fish[i];
+      const p = g.userData.phase;
+      g.rotation.z = Math.sin(t * 1.15 + p) * 0.12 * windAmt;
+      g.rotation.x = Math.cos(t * 0.9 + p) * 0.07 * windAmt;
+    }
+    for (let i = 0; i < herbCount; i++) {
+      const g = herbs[i];
+      const p = g.userData.phase;
+      g.rotation.z = Math.sin(t * 1.3 + p) * 0.045 * windAmt;
+      g.rotation.x = Math.cos(t * 1.05 + p * 1.4) * 0.03 * windAmt;
+    }
+    chime.rotation.z = Math.sin(t * 1.7 + chime.userData.phase) * 0.07 * windAmt;
+    chime.rotation.x = Math.sin(t * 1.2 + chime.userData.phase * 1.3) * 0.04 * windAmt;
+    // Nook shell chime and the top-rack drying strings.
+    nookChime.rotation.z = Math.sin(t * 1.62 + nookChime.userData.phase) * 0.07 * windAmt;
+    nookChime.rotation.x = Math.sin(t * 1.13 + nookChime.userData.phase * 1.4) * 0.04 * windAmt;
+    dryings.rotation.z = Math.sin(t * 1.44 + dryings.userData.phase) * 0.05 * windAmt;
+    dryings.rotation.x = Math.sin(t * 1.02 + dryings.userData.phase * 1.2) * 0.03 * windAmt;
+    // The unlit carried lantern on the top terrace still breathes.
+    const tl = topLantern.userData;
+    const tfl = 0.84 + Math.sin(t * 9.1 + tl.phase) * 0.1;
+    if (tl.flame) tl.flame.scale.setScalar(0.8 + tfl * 0.2);
+    if (tl.halo) tl.halo.material.opacity = 0.12 + tfl * 0.05;
+    for (let i = 0; i < vineCount; i++) {
+      const g = vines[i];
+      const p = g.userData.phase;
+      g.rotation.z = Math.sin(t * 0.72 + p) * 0.018 * windAmt;
+      g.rotation.x = Math.cos(t * 0.55 + p * 1.2) * 0.014 * windAmt;
+    }
+
+    // Raft bobbing on the swell, mast swaying.
+    raft.group.position.y = raftBaseY + Math.sin(t * 0.72) * 0.1 + Math.sin(t * 1.13 + 1.2) * 0.045;
+    raft.group.rotation.z = Math.sin(t * 0.61) * 0.032 + windAmt * 0.008;
+    raft.group.rotation.x = Math.sin(t * 0.83 + 0.7) * 0.024;
+    raft.mast.rotation.z = Math.sin(t * 0.9 + 2.0) * 0.03 * windAmt;
+    raft.mast.rotation.x = Math.cos(t * 0.72 + 0.4) * 0.02 * windAmt;
+
+    // Fire embers.
+    fireGlow.material.opacity = (0.15 + Math.sin(t * 7.7) * 0.03 + Math.sin(t * 13.1 + 0.7) * 0.02) * (1 - rain * 0.2) + flashAmt * 0.04;
+  };
+
+  const anchors = {
+    center: new THREE.Vector3(18.4, LEDGE_Y, 3.05),
+    bed: new THREE.Vector3(bed.x, bed.top, bed.z),
+    candle: new THREE.Vector3(table.lantern.x, table.lantern.y, table.lantern.z),
+    raft: new THREE.Vector3(12.0, raftBaseY, 8.2),
+    landing: new THREE.Vector3(15.2, LEDGE_Y, 3.0),
+    // New levels.
+    midCenter: new THREE.Vector3(19.9, MID_Y, 6.9),
+    topCenter: new THREE.Vector3(18.9, TOP_Y, 9.3),
+    caveCenter: new THREE.Vector3(21.8, MID_Y, 3.8),
+    caveMouth: new THREE.Vector3(21.8, MID_Y + 0.1, 5.72),
+    // Interactive / movable handmade props (all moved to walk-rect edges).
+    midStool: new THREE.Vector3(20.62, MID_Y, 7.62),
+    midTable: new THREE.Vector3(19.9, MID_Y + 0.46, 6.36),
+    midBasket: new THREE.Vector3(20.55, MID_Y, 6.3),
+    nookLantern: nookLanternPos.clone(),
+    shellChime: new THREE.Vector3(20.75, MID_Y + 2.2, 7.65),
+    topStool: new THREE.Vector3(17.45, TOP_Y, 10.2),
+    topBasket: new THREE.Vector3(20.7, TOP_Y, 8.62),
+    topLantern: new THREE.Vector3(18.35, TOP_Y + 0.16, 10.78),
+    dryingRack: new THREE.Vector3(18.82, TOP_Y + 1.42, 8.55),
+    shellMid: new THREE.Vector3(22.55, MID_Y + 0.06, 6.9),
+    shellTop: new THREE.Vector3(20.8, TOP_Y + 0.06, 9.3),
+    caveCandle: new THREE.Vector3(22.55, MID_Y + 0.45, 3.3),
+    caveSeat: new THREE.Vector3(21.15, MID_Y + 0.24, 3.15),
+    caveBasket: new THREE.Vector3(20.82, MID_Y, 4.15),
+  };
+
+  // Colliders: only the boulder, real furniture and the cave ceiling remain.
+  // Decorative posts, rails and pots no longer catch the player.
+  const LB = { minY: LEDGE_Y - 0.2, maxY: MID_Y - 0.07 };
+  const colliders = [
+    { minX: 20.1, maxX: 23.4, minZ: 0.3, maxZ: 5.75, minY: 7.55, maxY: MID_Y - 0.07, tag: 'boulder' },
+    { minX: 18.6, maxX: 19.98, minZ: 0.52, maxZ: 2.54, ...LB, tag: 'bed' },
+    { minX: 16.68, maxX: 17.74, minZ: 1.98, maxZ: 2.86, ...LB, tag: 'table' },
+    { minX: 17.34, maxX: 18.66, minZ: 3.92, maxZ: 5.18, ...LB, tag: 'hearth' },
+    { minX: 19.5, maxX: 20.3, minZ: 6.1, maxZ: 6.64, minY: MID_Y - 0.05, maxY: MID_Y + 0.55, tag: 'nookTable' },
+    { minX: 22.2, maxX: 22.86, minZ: 3.0, maxZ: 3.62, minY: CAVE.floorY - 0.05, maxY: CAVE.floorY + 0.45, tag: 'caveShelf' },
+    { minX: 20.55, maxX: 23.0, minZ: 2.62, maxZ: 5.84, minY: CAVE.ceilingY - 0.05, maxY: CAVE.ceilingY + 0.35, tag: 'caveCeiling' },
+  ];
+
+  return {
+    group,
+    update,
+    anchors,
+    lights: {
+      candle: candle.light,
+      bedCandle: bedCandle.light,
+      nookLantern: nookLantern.light,
+      caveCandle: caveCandle.light,
+    },
+    colliders,
+    walk: buildWalkData(),
+  };
+}
+
+

@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs (can be reproduced via pnpm build / pnpm build:single)
+dist/
+dist-single/
+StormHaven.html
+release/
+
+# Local debug captures & temporary scripts
+shots/
+tools/
+*.log
+*.zip
+.DS_Store
+Thumbs.db
