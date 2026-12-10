@@ -671,9 +671,9 @@ export function createPorch(materials, textureBundle) {
     dang.translate(4.42, DECK.topY + 0.045 + i * 0.035, 1.78);
     clutter.add('rope', dang);
   }
-  // crate (shifted slightly south to keep the new 2nd-floor stair entrance wide open)
+  // crate (kept clear of both the 2nd-floor stair foot and the beach stair gate)
   const cx = -4.34;
-  const cz = 3.35;
+  const cz = 2.54;
   clutter.add('timberDark', box(0.72, 0.56, 0.72, cx, DECK.topY + 0.28, cz, 0, 0.18, 0, '#66513c', 0.05));
   for (let i = 0; i < 4; i++) {
     const off = -0.27 + i * 0.18;

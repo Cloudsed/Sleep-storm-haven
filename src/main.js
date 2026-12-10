@@ -16,13 +16,16 @@ import { PostFX } from './post.js';
 import { UI } from './ui.js';
 import { StormAudio } from './audio/storm-audio.js';
 import {
+  DECK,
   PORCH,
   CABIN_LIFT,
+  WORLD_DECK_Y,
   HUT,
   UPPER_DECK,
   UPPER_DECK_Y,
   GLASS_CANOPY,
   TIN_CANOPY,
+  BEACH_COVE,
   WINDOWS,
   STOVE_LIGHT,
   surfaceAt,
@@ -75,6 +78,7 @@ let bridgeAmbienceOn = false;
 let shelterAudioOn = -1;
 let insideAudioAmt = -1;
 let caveAudioAmt = -1;
+let underDeckAudioAmt = -1;
 let canopyAudioAmt = -1;
 let overheadAudioKey = '';
 let dimMode = false;
@@ -166,10 +170,26 @@ function computeRainExposure(x, y, z) {
   if (y < 12.1 && x > 20.5 && x < 23.0 && z > 2.65 && z < 5.95) {
     return 0;
   }
+  // 8) Sheltered dry sandy cove directly beneath the stilt cabin's wooden deck planks.
+  if (
+    y < WORLD_DECK_Y - 0.25 &&
+    x > DECK.minX - 0.08 &&
+    x < DECK.maxX + 0.08 &&
+    z > DECK.minZ - 0.08 &&
+    z < DECK.maxZ + 0.08
+  ) {
+    return 0;
+  }
   return 1;
 }
 
 function scenePose(def) {
+  if (def.camera.seatSpot) {
+    const eye = new THREE.Vector3(...def.camera.position);
+    const look = new THREE.Vector3(...def.camera.look);
+    const angles = lookAngles(eye, look);
+    return { seatSpot: def.camera.seatSpot, eye, yaw: angles.yaw, pitch: angles.pitch, fov: def.camera.fov };
+  }
   if (def.camera.seat) {
     const angles = lookAngles(seatEye, new THREE.Vector3(...raised(def.camera.look)));
     return { seat: true, eye: seatEye, yaw: angles.yaw, pitch: angles.pitch, fov: def.camera.fov };
@@ -183,8 +203,18 @@ function scenePose(def) {
 
 function applyPlayerPose(def) {
   const pose = scenePose(def);
-  if (pose.seat) player.sitAt(pose.eye, pose.yaw, pose.pitch, pose.fov);
-  else {
+  if (pose.seatSpot) {
+    // Seed standing return position cleanly on the dry sand right in front of the beach chair.
+    const standPos = new THREE.Vector3(BEACH_COVE.chair.x, BEACH_COVE.floorY + player.standHeight, BEACH_COVE.chair.z + 1.05);
+    player.setPose({ position: [standPos.x, standPos.y, standPos.z], look: [standPos.x, standPos.y, standPos.z + 8], fov: pose.fov });
+    player.groundY = BEACH_COVE.floorY;
+    player.sitExternal(pose.eye, pose.yaw, pose.pitch, pose.fov);
+    currentSitSpot = world?.sitSpots?.find((s) => s.id === pose.seatSpot) || null;
+  } else if (pose.seat) {
+    currentSitSpot = null;
+    player.sitAt(pose.eye, pose.yaw, pose.pitch, pose.fov);
+  } else {
+    currentSitSpot = null;
     player.setPose({ position: pose.position, look: pose.look, fov: pose.fov });
   }
   syncFov(pose.fov);
@@ -272,8 +302,10 @@ function frame(now) {
     // from the deck must darken the outside gradually; walking under the big
     // umbrella must lean on the canvas without a hard cut.
     const onUpperFloor = player.groundY >= UPPER_DECK_Y - 0.5;
+    const onBeachLevel = player.groundY < 4.0;
     const inHutForAudio =
       !onUpperFloor &&
+      !onBeachLevel &&
       player.position.x > HUT.minX + 0.08 &&
       player.position.x < HUT.maxX - 0.08 &&
       player.position.z < HUT.maxZ - 0.08;
@@ -293,8 +325,28 @@ function frame(now) {
       caveAudioAmt = caveTarget;
       audio.setCave?.(caveTarget);
     }
+    // Under-deck sandy cove acoustics: full under the wooden deck planks,
+    // easing naturally as you stroll out onto the open wet beach shore.
+    let underDeckTarget = 0;
+    if (
+      onBeachLevel &&
+      player.position.x > DECK.minX - 0.5 &&
+      player.position.x < DECK.maxX + 0.5 &&
+      player.position.z > -2.6 &&
+      player.position.z < 7.8
+    ) {
+      underDeckTarget =
+        player.position.z <= 5.0
+          ? 1.0
+          : clamp(1.0 - (player.position.z - 5.0) / 2.8, 0.35, 1.0);
+    }
+    if (Math.abs(underDeckTarget - underDeckAudioAmt) > 0.02) {
+      underDeckAudioAmt = underDeckTarget;
+      audio.setUnderDeck?.(underDeckTarget);
+    }
     const bigCanopy =
       !onUpperFloor &&
+      !onBeachLevel &&
       world.umbrellaOpen &&
       player.distanceTo(PORCH.umbrella.x, PORCH.umbrella.z) < 2.15;
     const canopyTarget = bigCanopy ? 1 : 0;
@@ -585,7 +637,11 @@ function applyScene(def, { silent = true } = {}) {
   player.setWind(w.wind);
   player.addShake(0.02);
 
-  if (audio) audio.setScene(def.audio);
+  underDeckAudioAmt = -1;
+  if (audio) {
+    audio.setScene(def.audio);
+    audio.setUnderDeck?.(def.id === 'underdeck' ? 1 : 0);
+  }
   if (audio?.ready) {
     syncWindowAudio();
     syncUmbrellaAudio();
@@ -767,11 +823,11 @@ function changeScene(id) {
 // ---------------------------------------------------------------------------
 
 function nearChair() {
-  return player && player.groundY < UPPER_DECK_Y - 0.5 && player.distanceTo(PORCH.chair.x, PORCH.chair.z) < 1.72;
+  return player && player.groundY > 5.0 && player.groundY < UPPER_DECK_Y - 0.5 && player.distanceTo(PORCH.chair.x, PORCH.chair.z) < 1.72;
 }
 
 function nearUmbrella() {
-  return player && player.groundY < UPPER_DECK_Y - 0.5 && player.distanceTo(PORCH.umbrella.x, PORCH.umbrella.z) < 3.25;
+  return player && player.groundY > 5.0 && player.groundY < UPPER_DECK_Y - 0.5 && player.distanceTo(PORCH.umbrella.x, PORCH.umbrella.z) < 3.25;
 }
 
 function syncUmbrellaAudio() {
@@ -914,15 +970,18 @@ function sitAtRefuge(spot) {
   currentSitSpot = spot;
   syncFov(70);
   const isPavilion = spot.id === 'glassSeat' || spot.id === 'tinSeat';
-  post.setLensRain(activeScene.post.lensRain * (spot.id === 'caveSeat' ? 0.08 : isPavilion ? 0.14 : 0.2));
+  const isUnderDeck = spot.id === 'underDeckSeat';
+  post.setLensRain(
+    activeScene.post.lensRain * (spot.id === 'caveSeat' || isUnderDeck ? 0.08 : isPavilion ? 0.14 : 0.2)
+  );
   player.addShake(0.008);
   if (audio?.ready) {
     audio.woodCreak?.();
     audio.setScene({
       ...activeScene.audio,
-      inside: spot.id === 'caveSeat' ? 0.62 : isPavilion ? 0.08 : 0.16,
-      roof: spot.id === 'caveSeat' ? 0.18 : isPavilion ? 0.05 : 0.45,
-      umbrella: isPavilion ? 0.04 : Math.max(0.1, activeScene.audio.umbrella || 0),
+      inside: spot.id === 'caveSeat' ? 0.62 : isUnderDeck ? 0.0 : isPavilion ? 0.08 : 0.16,
+      roof: spot.id === 'caveSeat' ? 0.18 : isUnderDeck ? 0.0 : isPavilion ? 0.05 : 0.45,
+      umbrella: isPavilion || isUnderDeck ? 0.0 : Math.max(0.1, activeScene.audio.umbrella || 0),
     });
     if (spot.id === 'glassSeat') {
       overheadAudioKey = 'glass:1';
@@ -931,6 +990,10 @@ function sitAtRefuge(spot) {
     } else if (spot.id === 'tinSeat') {
       overheadAudioKey = 'tin:1';
       audio.setOverhead?.({ type: 'tin', amount: 1 });
+      audio.setPersonalUmbrellaExposure?.(0);
+    } else if (isUnderDeck) {
+      underDeckAudioAmt = 1;
+      audio.setUnderDeck?.(1);
       audio.setPersonalUmbrellaExposure?.(0);
     }
     syncWindowAudio();
@@ -1436,7 +1499,7 @@ function bindGlobalInput() {
       else toggleFlashlight();
       return;
     }
-    if (/^[1-7]$/.test(k)) {
+    if (/^[1-8]$/.test(k)) {
       const id = SCENE_ORDER[Number(k) - 1];
       if (id) changeScene(id);
     }

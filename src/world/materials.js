@@ -841,6 +841,43 @@ export function createMaterials() {
       emissive: '#ffbd7a',
       emissiveIntensity: 0.35,
     }),
+    // Coastal sandy beach under the stilt cabin: dry matte warm sand where
+    // sheltered by the overhead deck, darkening to glossy wet tidal sand near
+    // the shoreline (driven smoothly via vertex colors + shader wetness).
+    sand: new THREE.MeshStandardMaterial({
+      map: tiled(t.sandMap, 9, 9),
+      bumpMap: tiled(t.sandBump, 9, 9),
+      bumpScale: 0.055,
+      roughnessMap: tiled(t.sandRough, 9, 9),
+      color: '#ffffff',
+      vertexColors: true,
+      roughness: 0.92,
+      metalness: 0.02,
+      envMapIntensity: 0.55,
+    }),
+  };
+
+  // Dry sand under the cabin stays soft matte; outside the deck eaves & near
+  // the shoreline waves, roughness drops smoothly for natural wet tidal sheen.
+  materials.sand.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSandWorldPos;')
+      .replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvSandWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;'
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSandWorldPos;')
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        float inDryX = smoothstep(-5.35, -4.65, vSandWorldPos.x) * (1.0 - smoothstep(4.65, 5.35, vSandWorldPos.x));
+        float inDryZ = smoothstep(-5.15, -4.25, vSandWorldPos.z) * (1.0 - smoothstep(4.55, 5.45, vSandWorldPos.z));
+        float dryShelter = inDryX * inDryZ * smoothstep(1.15, 1.48, vSandWorldPos.y);
+        float shoreWet = 1.0 - smoothstep(0.35, 1.42, vSandWorldPos.y);
+        float wetAmt = clamp(max(1.0 - dryShelter, shoreWet), 0.0, 1.0);
+        roughnessFactor = mix(0.94, 0.24, wetAmt);`
+      );
   };
 
   // The canopy is the only user of materials.fabric, so it is safe to rebuild

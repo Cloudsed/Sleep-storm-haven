@@ -10,6 +10,8 @@ import {
   HUT,
   UPPER_DECK,
   STAIRS_UP,
+  BEACH_COVE,
+  STAIRS_BEACH,
   GLASS_CANOPY,
   TIN_CANOPY,
   DOOR,
@@ -176,76 +178,95 @@ function buildDeck(bag) {
 
 function buildStilts(bag) {
   const rng = mulberry32(88);
+  // Inner front/mid stilts widened to ±2.95 so the sandy cove directly under
+  // the cabin opens onto a wide, natural, unobstructed ocean panorama.
   const posts = [
-    [-4.65, 4.75], [-2.25, 4.75], [2.25, 4.75], [4.65, 4.75],
-    [-4.65, 0.5], [-2.25, 0.5], [2.25, 0.5], [4.65, 0.5],
+    [-4.65, 4.75], [-2.95, 4.75], [2.95, 4.75], [4.65, 4.75],
+    [-4.65, 0.5], [-2.95, 0.5], [2.95, 0.5], [4.65, 0.5],
     [-4.65, -4.35], [-2.25, -4.35], [2.25, -4.35], [4.65, -4.35],
   ];
   const bottoms = [];
   for (let i = 0; i < posts.length; i++) {
     const [x, z] = posts[i];
     const top = DECK.topY - 0.38;
-    // Local bottoms reach all the way down to the rock; the group itself is
-    // lifted by CABIN_LIFT, so subtract that here.
-    const bottomWorld = randRange(rng, 0.35, 1.8);
+    // Root stilts solidly below the sandy beach floor (world y ≈ 0.2..1.0).
+    const bottomWorld = randRange(rng, 0.15, 0.95);
     const bottom = bottomWorld - CABIN_LIFT;
-    const flare = 1.13;
-    const leanX = randRange(rng, -0.35, 0.35);
-    const leanZ = randRange(rng, -0.35, 0.35);
+    const flare = Math.abs(x) < 3.5 && z > -2 ? 1.04 : 1.11;
+    const leanX = randRange(rng, -0.18, 0.18);
+    const leanZ = randRange(rng, -0.18, 0.18);
     const bottomPos = new THREE.Vector3(x * flare + leanX, bottom, z * flare + leanZ);
-    bag.add('timberDark', strut(new THREE.Vector3(x, top, z), bottomPos, randRange(rng, 0.2, 0.27), '#756149', 7));
+    bag.add('timberDark', strut(new THREE.Vector3(x, top, z), bottomPos, randRange(rng, 0.2, 0.25), '#756149', 7));
     bottoms.push(bottomPos);
     // rope lashing where the post meets the rim
-    addTorus(bag, 'rope', 0.29, 0.027, x, DECK.topY - 0.55, z, Math.PI / 2, 0, 0, '#807054');
-    // seaweed / tide ring just above the surge
-    if (i % 3 === 0) {
-      addTorus(bag, 'moss', 0.24, 0.036, bottomPos.x, -CABIN_LIFT + randRange(rng, 0.5, 1.2), bottomPos.z, Math.PI / 2, 0, 0, '#4c5a38');
+    addTorus(bag, 'rope', 0.28, 0.026, x, DECK.topY - 0.55, z, Math.PI / 2, 0, 0, '#807054');
+    // subtle weathered tide ring near the base of outer pilings
+    if (Math.abs(x) > 3.5 && i % 2 === 0) {
+      addTorus(bag, 'moss', 0.24, 0.032, bottomPos.x, -CABIN_LIFT + randRange(rng, 1.3, 1.7), bottomPos.z, Math.PI / 2, 0, 0, '#4c5a38');
     }
   }
 
-  // Cross bracing between the front, mid and back legs. The long diagonals
-  // are what sell the height from the deck.
-  const pairs = [
-    [0, 4], [1, 5], [2, 6], [3, 7],
+  // Diagonal cross bracing kept on the outer left/right sides and back bays so
+  // the central sandy cove and front ocean horizon stay completely open.
+  const sidePairs = [
+    [0, 4], [3, 7],
     [4, 8], [5, 9], [6, 10], [7, 11],
   ];
-  for (let i = 0; i < pairs.length; i++) {
-    const [a, b] = pairs[i];
-    const pa = new THREE.Vector3(posts[a][0] * 1.03, DECK.topY - 1.2, posts[a][1] * 1.03);
-    const pb = new THREE.Vector3(posts[b][0] * 1.13, -CABIN_LIFT + 1.1, posts[b][1] * 1.13);
-    bag.add('timber', strut(pa, pb, 0.075, '#7f6b52', 5));
+  for (let i = 0; i < sidePairs.length; i++) {
+    const [a, b] = sidePairs[i];
+    const pa = new THREE.Vector3(posts[a][0] * 1.03, DECK.topY - 1.1, posts[a][1] * 1.03);
+    const pb = new THREE.Vector3(posts[b][0] * 1.09, -CABIN_LIFT + 1.5, posts[b][1] * 1.09);
+    bag.add('timber', strut(pa, pb, 0.072, '#7f6b52', 5));
     if (i % 2 === 0) {
       bag.add('timber', strut(
-        new THREE.Vector3(posts[b][0] * 1.03, DECK.topY - 1.4, posts[b][1] * 1.03),
-        new THREE.Vector3(posts[a][0] * 1.12, -CABIN_LIFT + 1.6, posts[a][1] * 1.12),
-        0.06,
+        new THREE.Vector3(posts[b][0] * 1.03, DECK.topY - 1.3, posts[b][1] * 1.03),
+        new THREE.Vector3(posts[a][0] * 1.08, -CABIN_LIFT + 1.85, posts[a][1] * 1.08),
+        0.058,
         '#6f5d47',
         5
       ));
     }
   }
 
-  // Horizontal ties between legs at two levels.
-  for (const localY of [-CABIN_LIFT + 2.0, -CABIN_LIFT + 4.7, 1.4]) {
-    for (const z of [4.75, 0.5, -4.35]) {
-      bag.add('timber', box(9.9, 0.11, 0.11, 0, localY, z, 0, 0, 0.01, '#6d5b45', 0.03));
-    }
+  // Overhead horizontal header ties high beneath the deck (world y = 6.55)
+  // keeping the entire front sea view clean & bar-free while lower side ties
+  // brace the outer flanks at world y = 5.45.
+  for (const z of [4.75, 0.5, -4.35]) {
+    bag.add('timber', box(9.7, 0.13, 0.13, 0, 6.55 - CABIN_LIFT, z, 0, 0, 0.006, '#6d5b45', 0.03));
+  }
+  for (const localY of [5.45 - CABIN_LIFT, 6.55 - CABIN_LIFT]) {
     for (const x of [-4.65, 4.65]) {
-      bag.add('timber', box(0.11, 0.11, 9.6, x, localY, 0.2, 0, 0, 0, '#6a5842', 0.03));
+      bag.add('timber', box(0.12, 0.12, 9.5, x, localY, 0.2, 0, 0, 0, '#6a5842', 0.03));
     }
   }
+  // Short angled corner knee-braces right beneath the deck fascia at the front inner posts.
+  for (const sx of [-1, 1]) {
+    bag.add(
+      'timberDark',
+      strut(
+        new THREE.Vector3(sx * 2.95, 6.25 - CABIN_LIFT, 4.75),
+        new THREE.Vector3(sx * 2.15, DECK.topY - 0.52, 4.75),
+        0.075,
+        '#725f49',
+        6
+      )
+    );
+  }
 
-  // Tall splintered stumps of older pilings around the platform.
-  for (let i = 0; i < 6; i++) {
-    const angle = (i / 6) * TAU + 0.4;
-    const x = Math.cos(angle) * randRange(rng, 5.8, 7.4);
-    const z = Math.sin(angle) * randRange(rng, 5.8, 7.4);
-    const top = randRange(rng, DECK.topY + 0.3, DECK.topY + 1.1);
-    const bottom = randRange(rng, 0.2, 1.2) - CABIN_LIFT;
+  // Tall splintered stumps of older pilings flanking the outer sides (avoiding
+  // the open front-south ocean sightline and west beach staircase).
+  const stumpAngles = [0.22, 0.68, 2.55, 3.65, 4.45, 5.45];
+  for (let i = 0; i < stumpAngles.length; i++) {
+    const angle = stumpAngles[i];
+    const x = Math.cos(angle) * randRange(rng, 6.6, 8.2);
+    const z = Math.sin(angle) * randRange(rng, 6.2, 7.8);
+    if (Math.abs(x) < 4.5 && z > 2.5) continue;
+    const top = randRange(rng, DECK.topY + 0.2, DECK.topY + 0.9);
+    const bottom = randRange(rng, 0.1, 1.0) - CABIN_LIFT;
     bag.add('timberDark', strut(
       new THREE.Vector3(x, top, z),
-      new THREE.Vector3(x + randRange(rng, -2, 2), bottom, z + randRange(rng, -2, 2)),
-      randRange(rng, 0.12, 0.2),
+      new THREE.Vector3(x + randRange(rng, -1.4, 1.4), bottom, z + randRange(rng, -1.4, 1.4)),
+      randRange(rng, 0.12, 0.19),
       '#6a5844',
       6
     ));
@@ -280,42 +301,44 @@ function buildRailing(bag) {
     bag.add('timber', box(0.045, 0.86, 0.045, x, y0 + 0.46, frontZ, 0, 0, 0, '#a58e73', 0.06));
   }
 
-  // Side rails. The right side has a gated gap where the rope bridge leaves the
-  // deck; on a calm night it is tied shut, in this story it hangs open.
+  // Side rails. The right side has a gated gap for the rope bridge; the left
+  // side has a matching gated gap leading down the coastal stairs to the beach.
   const bridgeGapMin = 2.05;
   const bridgeGapMax = 3.95;
+  const beachGapMin = STAIRS_BEACH.gateMinZ;
+  const beachGapMax = STAIRS_BEACH.gateMaxZ;
   const sideSegments = 9;
   for (const sx of [-1, 1]) {
     const right = sx > 0;
+    const gapMin = right ? bridgeGapMin : beachGapMin;
+    const gapMax = right ? bridgeGapMax : beachGapMax;
+    const railX = sx * sideX;
     for (let i = 0; i < sideSegments; i++) {
       const z = backZ + (i / (sideSegments - 1)) * (frontZ - backZ);
-      if (right && z > bridgeGapMin && z < bridgeGapMax) continue;
-      if (i > 0 && i < sideSegments - 1) post(sx * sideX, z);
+      if (z > gapMin && z < gapMax) continue;
+      if (i > 0 && i < sideSegments - 1) post(railX, z);
     }
-    if (right) {
-      // Two rail stubs leave the bridge mouth open.
-      const segA = bridgeGapMin - backZ;
-      const segB = frontZ - bridgeGapMax;
-      bag.add('timberDark', box(0.16, 0.11, segA, sideX, y0 + railH, backZ + segA / 2, 0, 0, 0, '#ad977b', 0.03));
-      bag.add('timberDark', box(0.09, 0.07, segA, sideX, y0 + 0.56, backZ + segA / 2, 0, 0, 0, '#947d63', 0.03));
-      bag.add('timberDark', box(0.16, 0.11, segB, sideX, y0 + railH, frontZ - segB / 2, 0, 0, 0, '#ad977b', 0.03));
-      bag.add('timberDark', box(0.09, 0.07, segB, sideX, y0 + 0.56, frontZ - segB / 2, 0, 0, 0, '#947d63', 0.03));
-      // Stouter gate posts at either side of the opening.
-      post(sideX, bridgeGapMin);
-      post(sideX, bridgeGapMax);
-      // A short rope tied around the open gap, waiting for the bridge walker.
-      addTorus(bag, 'rope', 0.16, 0.02, sideX, y0 + 0.82, bridgeGapMin, 0, Math.PI / 2, 0, '#7b6a50');
-      addTorus(bag, 'rope', 0.16, 0.02, sideX, y0 + 0.82, bridgeGapMax, 0, Math.PI / 2, 0, '#7b6a50');
-    } else {
-      bag.add('timberDark', box(0.16, 0.11, frontZ - backZ + 0.1, sx * sideX, y0 + railH, (frontZ + backZ) / 2, 0, 0, 0, '#ad977b', 0.03));
-      bag.add('timberDark', box(0.09, 0.07, frontZ - backZ, sx * sideX, y0 + 0.56, (frontZ + backZ) / 2, 0, 0, 0, '#947d63', 0.03));
+    const segA = gapMin - backZ;
+    const segB = frontZ - gapMax;
+    if (segA > 0.15) {
+      bag.add('timberDark', box(0.16, 0.11, segA, railX, y0 + railH, backZ + segA / 2, 0, 0, 0, '#ad977b', 0.03));
+      bag.add('timberDark', box(0.09, 0.07, segA, railX, y0 + 0.56, backZ + segA / 2, 0, 0, 0, '#947d63', 0.03));
     }
+    if (segB > 0.15) {
+      bag.add('timberDark', box(0.16, 0.11, segB, railX, y0 + railH, frontZ - segB / 2, 0, 0, 0, '#ad977b', 0.03));
+      bag.add('timberDark', box(0.09, 0.07, segB, railX, y0 + 0.56, frontZ - segB / 2, 0, 0, 0, '#947d63', 0.03));
+    }
+    post(railX, gapMin);
+    post(railX, gapMax);
+    addTorus(bag, 'rope', 0.16, 0.02, railX, y0 + 0.82, gapMin, 0, Math.PI / 2, 0, '#7b6a50');
+    addTorus(bag, 'rope', 0.16, 0.02, railX, y0 + 0.82, gapMax, 0, Math.PI / 2, 0, '#7b6a50');
+
     const count = 26;
     for (let i = 0; i < count; i++) {
       const z = backZ + (i / (count - 1)) * (frontZ - backZ);
       if (i % 3 === 0) continue;
-      if (right && z > bridgeGapMin && z < bridgeGapMax) continue;
-      bag.add('timber', box(0.045, 0.86, 0.045, sx * sideX, y0 + 0.46, z, 0, 0, 0, '#9c856c', 0.06));
+      if (z > gapMin && z < gapMax) continue;
+      bag.add('timber', box(0.045, 0.86, 0.045, railX, y0 + 0.46, z, 0, 0, 0, '#9c856c', 0.06));
     }
   }
 
@@ -1304,6 +1327,240 @@ function buildSmallInteriorDetails(materials, group, bag) {
 // assembly
 // ---------------------------------------------------------------------------
 
+/**
+ * Builds the 2-flight coastal wooden staircase descending from the west deck
+ * gate down to the dry sandy beach cove beneath the stilt cabin, plus the
+ * cozy sheltered chair, dry woven mat, driftwood table, lantern & eave drips.
+ * All coordinates are converted to hut-local Y by subtracting CABIN_LIFT.
+ */
+function buildBeachStairsAndCove(bag, materials, group, textureBundle) {
+  const yTop = DECK.topY; // 4.20 local (= 7.75 world)
+  const yMid = STAIRS_BEACH.midY - CABIN_LIFT; // 1.10 local (= 4.65 world)
+  const yBot = BEACH_COVE.floorY - CABIN_LIFT; // -1.93 local (= 1.62 world)
+  const railH = 0.94;
+
+  // --- 1. Upper entry balcony outside west deck gate ---
+  const gateMidX = (STAIRS_BEACH.upperMinX + -5.36) / 2;
+  const gateW = -5.36 - STAIRS_BEACH.upperMinX;
+  const gateMidZ = (STAIRS_BEACH.gateMinZ + STAIRS_BEACH.gateMaxZ) / 2;
+  const gateD = STAIRS_BEACH.gateMaxZ - STAIRS_BEACH.gateMinZ;
+  bag.add('deck', box(gateW, 0.14, gateD, gateMidX, yTop - 0.07, gateMidZ, 0, 0, 0, '#d8cfb8', 0.06));
+  // Safety railing on south & west edges of the gate balcony
+  const gWestX = STAIRS_BEACH.upperMinX + 0.05;
+  const gSouthZ = STAIRS_BEACH.gateMaxZ - 0.04;
+  bag.add('timberDark', box(0.11, railH, 0.11, gWestX, yTop + railH / 2, gSouthZ, 0, 0, 0, '#9f876c', 0.04));
+  bag.add('timberDark', box(0.11, railH, 0.11, gWestX, yTop + railH / 2, STAIRS_BEACH.gateMinZ + 0.04, 0, 0, 0, '#9f876c', 0.04));
+  bag.add('timberDark', box(gateW + 0.12, 0.09, 0.11, gateMidX, yTop + railH, gSouthZ, 0, 0, 0, '#ad967a', 0.03));
+  bag.add('timberDark', box(0.11, 0.09, gateD + 0.08, gWestX, yTop + railH, gateMidZ, 0, 0, 0, '#ad967a', 0.03));
+  bag.add('timberDark', box(0.08, 0.06, gateD, gWestX, yTop + 0.5, gateMidZ, 0, 0, 0, '#927c62', 0.03));
+  // Supporting timber piling under outer corner down to sand
+  bag.add('timberDark', strut(
+    new THREE.Vector3(gWestX, yTop - 0.1, gSouthZ),
+    new THREE.Vector3(gWestX - 0.12, yBot - 0.7, gSouthZ + 0.1),
+    0.11,
+    '#6a5844',
+    6
+  ));
+
+  // --- 2. Flight 1: upper stair running north (z: 3.72 -> -0.22) ---
+  const uMidX = (STAIRS_BEACH.upperMinX + STAIRS_BEACH.upperMaxX) / 2;
+  const uW = STAIRS_BEACH.upperMaxX - STAIRS_BEACH.upperMinX;
+  const uSteps = 16;
+  for (const sx of [STAIRS_BEACH.upperMinX + 0.06, STAIRS_BEACH.upperMaxX - 0.06]) {
+    bag.add('timberDark', strut(
+      new THREE.Vector3(sx, yTop - 0.08, STAIRS_BEACH.upperStartZ + 0.04),
+      new THREE.Vector3(sx, yMid - 0.08, STAIRS_BEACH.upperEndZ - 0.04),
+      0.075,
+      '#6b5743',
+      6
+    ));
+  }
+  for (let i = 0; i < uSteps; i++) {
+    const t = (i + 0.5) / uSteps;
+    const ty = yTop + (yMid - yTop) * t;
+    const tz = STAIRS_BEACH.upperStartZ + (STAIRS_BEACH.upperEndZ - STAIRS_BEACH.upperStartZ) * t;
+    bag.add('deck', box(uW - 0.06, 0.065, 0.27, uMidX, ty - 0.03, tz, 0, 0, 0, '#d5ccb8', 0.07));
+  }
+  // Outer west handrail on Flight 1
+  bag.add('timberDark', strut(
+    new THREE.Vector3(gWestX, yTop + railH, STAIRS_BEACH.upperStartZ),
+    new THREE.Vector3(gWestX, yMid + railH, STAIRS_BEACH.upperEndZ),
+    0.048,
+    '#a38c70',
+    6
+  ));
+  bag.add('timberDark', strut(
+    new THREE.Vector3(gWestX, yTop + 0.5, STAIRS_BEACH.upperStartZ),
+    new THREE.Vector3(gWestX, yMid + 0.5, STAIRS_BEACH.upperEndZ),
+    0.032,
+    '#8c765d',
+    5
+  ));
+  for (let i = 1; i <= 3; i++) {
+    const t = i / 4;
+    const py = yTop + (yMid - yTop) * t;
+    const pz = STAIRS_BEACH.upperStartZ + (STAIRS_BEACH.upperEndZ - STAIRS_BEACH.upperStartZ) * t;
+    bag.add('timberDark', box(0.09, railH, 0.09, gWestX, py + railH / 2, pz, 0, 0, 0, '#967e63', 0.04));
+  }
+
+  // --- 3. Mid-Landing Platform (y = 4.65 world) ---
+  const mMidX = (STAIRS_BEACH.midMinX + STAIRS_BEACH.midMaxX) / 2;
+  const mW = STAIRS_BEACH.midMaxX - STAIRS_BEACH.midMinX;
+  const mMidZ = (STAIRS_BEACH.midMinZ + STAIRS_BEACH.midMaxZ) / 2;
+  const mD = STAIRS_BEACH.midMaxZ - STAIRS_BEACH.midMinZ;
+  bag.add('deck', box(mW, 0.14, mD, mMidX, yMid - 0.07, mMidZ, 0, 0, 0, '#cfc5b0', 0.07));
+  // Mid-landing railings (west & north sides) + sturdy support posts to sand
+  const mNorthZ = STAIRS_BEACH.midMinZ + 0.05;
+  bag.add('timberDark', box(0.11, railH, 0.11, gWestX, yMid + railH / 2, mNorthZ, 0, 0, 0, '#967e63', 0.04));
+  bag.add('timberDark', box(0.11, railH, 0.11, STAIRS_BEACH.midMaxX - 0.05, yMid + railH / 2, mNorthZ, 0, 0, 0, '#967e63', 0.04));
+  bag.add('timberDark', box(mW + 0.1, 0.09, 0.11, mMidX, yMid + railH, mNorthZ, 0, 0, 0, '#a89074', 0.03));
+  bag.add('timberDark', box(0.11, 0.09, mD + 0.1, gWestX, yMid + railH, mMidZ, 0, 0, 0, '#a89074', 0.03));
+  for (const [px, pz] of [
+    [gWestX, mNorthZ],
+    [STAIRS_BEACH.midMaxX - 0.06, mNorthZ],
+    [gWestX, STAIRS_BEACH.midMaxZ],
+  ]) {
+    bag.add('timberDark', strut(
+      new THREE.Vector3(px, yMid - 0.1, pz),
+      new THREE.Vector3(px, yBot - 0.7, pz),
+      0.1,
+      '#64523f',
+      6
+    ));
+  }
+
+  // --- 4. Flight 2: lower stair running south onto dry sandy beach (z: -0.18 -> 3.65) ---
+  const lMidX = (STAIRS_BEACH.lowerMinX + STAIRS_BEACH.lowerMaxX) / 2;
+  const lW = STAIRS_BEACH.lowerMaxX - STAIRS_BEACH.lowerMinX;
+  const lSteps = 16;
+  for (const sx of [STAIRS_BEACH.lowerMinX + 0.06, STAIRS_BEACH.lowerMaxX - 0.06]) {
+    bag.add('timberDark', strut(
+      new THREE.Vector3(sx, yMid - 0.08, STAIRS_BEACH.lowerStartZ - 0.04),
+      new THREE.Vector3(sx, yBot - 0.04, STAIRS_BEACH.lowerEndZ + 0.06),
+      0.072,
+      '#6b5743',
+      6
+    ));
+  }
+  for (let i = 0; i < lSteps; i++) {
+    const t = (i + 0.5) / lSteps;
+    const ty = yMid + (yBot - yMid) * t;
+    const tz = STAIRS_BEACH.lowerStartZ + (STAIRS_BEACH.lowerEndZ - STAIRS_BEACH.lowerStartZ) * t;
+    bag.add('deck', box(lW - 0.06, 0.065, 0.26, lMidX, ty - 0.03, tz, 0, 0, 0, '#d5ccb8', 0.07));
+  }
+  // Inner handrail on Flight 2 (guides you smoothly down to the dry sand)
+  const lRailX = STAIRS_BEACH.lowerMaxX - 0.04;
+  bag.add('timberDark', strut(
+    new THREE.Vector3(lRailX, yMid + railH, STAIRS_BEACH.lowerStartZ),
+    new THREE.Vector3(lRailX, yBot + railH, STAIRS_BEACH.lowerEndZ),
+    0.045,
+    '#a38c70',
+    6
+  ));
+  for (let i = 0; i <= 3; i++) {
+    const t = i / 3;
+    const py = yMid + (yBot - yMid) * t;
+    const pz = STAIRS_BEACH.lowerStartZ + (STAIRS_BEACH.lowerEndZ - STAIRS_BEACH.lowerStartZ) * t;
+    bag.add('timberDark', box(0.085, railH, 0.085, lRailX, py + railH / 2, pz, 0, 0, 0, '#967e63', 0.04));
+  }
+  // Small weathered landing board on the sand at the bottom of the stairs
+  bag.add('deck', box(1.15, 0.07, 0.68, lMidX, yBot + 0.02, STAIRS_BEACH.lowerEndZ + 0.36, 0, 0.04, 0, '#c8beaa', 0.08));
+
+  // --- 5. Cozy under-deck beach armchair resting on dry sand ---
+  const cx = BEACH_COVE.chair.x;
+  const cz = BEACH_COVE.chair.z;
+  // Dry woven hemp/straw floor mat under the chair & feet (reads unmistakably dry!)
+  const mat = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.028, 1.85), materials.rug);
+  mat.position.set(cx, yBot + 0.016, cz + 0.28);
+  mat.rotation.y = 0.03;
+  mat.receiveShadow = true;
+  group.add(mat);
+
+  const chairGroup = new THREE.Group();
+  chairGroup.position.set(cx, yBot, cz);
+  chairGroup.rotation.y = BEACH_COVE.chair.rotation;
+  const chBag = new GeometryBag();
+  // Sturdy splayed legs slightly settled into the dry sand
+  const legPos = [
+    [-0.32, 0.23, -0.3],
+    [0.32, 0.23, -0.3],
+    [-0.32, 0.26, 0.28],
+    [0.32, 0.26, 0.28],
+  ];
+  for (const [lx, ly, lz] of legPos) {
+    chBag.add('timberDark', box(0.068, ly * 2, 0.068, lx, ly, lz, lz < 0 ? -0.06 : 0.04, 0, 0, '#8d755b', 0.05));
+  }
+  // Cross stretchers
+  chBag.add('timberDark', box(0.66, 0.045, 0.05, 0, 0.18, -0.28, 0, 0, 0, '#7c664e', 0.04));
+  chBag.add('timberDark', box(0.66, 0.045, 0.05, 0, 0.20, 0.26, 0, 0, 0, '#7c664e', 0.04));
+  // Slatted reclining seat
+  for (let i = 0; i < 6; i++) {
+    const z = -0.26 + i * 0.11;
+    const y = 0.43 + i * 0.008;
+    chBag.add('timber', box(0.64, 0.035, 0.092, 0, y, z, -0.08, 0, 0, '#b89f81', 0.06));
+  }
+  // Wide coastal lounge armrests
+  for (const sx of [-1, 1]) {
+    chBag.add('timber', box(0.095, 0.042, 0.72, sx * 0.35, 0.68, 0.01, -0.04, 0, 0, '#bfa78a', 0.05));
+    chBag.add('timberDark', box(0.058, 0.28, 0.058, sx * 0.34, 0.54, 0.28, 0, 0, 0, '#877058', 0.04));
+    // Recline back stiles
+    chBag.add('timberDark', box(0.06, 0.78, 0.06, sx * 0.31, 0.78, -0.34, -0.24, 0, 0, '#8b7359', 0.04));
+  }
+  // Curved slatted backrest
+  for (let i = 0; i < 4; i++) {
+    chBag.add('timber', box(0.58, 0.11, 0.032, 0, 0.62 + i * 0.145, -0.31 - i * 0.035, -0.24, 0, 0, '#c0a88b', 0.05));
+  }
+  chBag.build(materials, chairGroup, { cast: true, receive: true });
+
+  // Soft dry plaid cushion & folded throw on the beach chair
+  const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.07, 0.52), materials.blanket);
+  cushion.position.set(0, 0.50, 0.02);
+  cushion.rotation.x = -0.07;
+  cushion.castShadow = true;
+  cushion.receiveShadow = true;
+  chairGroup.add(cushion);
+  group.add(chairGroup);
+
+  // --- 6. Weathered driftwood side table + warm storm lantern + clay mug ---
+  const tx = BEACH_COVE.sideTable.x;
+  const tz = BEACH_COVE.sideTable.z;
+  bag.add('timberDark', box(0.56, 0.46, 0.48, tx, yBot + 0.23, tz, 0, -0.22, 0, '#78624c', 0.06));
+  bag.add('timber', box(0.62, 0.055, 0.54, tx, yBot + 0.48, tz, 0, -0.22, 0, '#a68d70', 0.05));
+  // Small ceramic tea mug resting beside the lantern
+  bag.add('ceramic', cylinder(0.042, 0.038, 0.095, 10, tx - 0.15, yBot + 0.555, tz + 0.12, 0, 0, 0, '#8d8b80', 0.04));
+  // Coiled dry mooring rope resting on the sand near the chair
+  for (let k = 0; k < 3; k++) {
+    addTorus(bag, 'rope', 0.22 - k * 0.025, 0.028, -1.25, yBot + 0.03 + k * 0.042, 0.45, Math.PI / 2, 0, 0, '#887559');
+  }
+
+  // Warm brass storm lantern on the driftwood table (hero lighting for dry sand & underside beams)
+  const coveLantern = buildLantern(materials, 0.88, textureBundle.softGlowMap);
+  coveLantern.position.set(tx + 0.06, yBot + 0.64, tz - 0.04);
+  group.add(coveLantern);
+
+  // Wayfinding stair lantern on the beach-stair mid-landing post + deck gate post
+  const beachStairLantern = buildLantern(materials, 0.72, textureBundle.softGlowMap);
+  beachStairLantern.position.set(STAIRS_BEACH.midMaxX - 0.05, yMid + railH + 0.16, STAIRS_BEACH.midMinZ + 0.05);
+  group.add(beachStairLantern);
+
+  const beachGateLantern = buildLantern(materials, 0.72, textureBundle.softGlowMap);
+  beachGateLantern.position.set(DECK.minX + 0.08, yTop + 1.26, STAIRS_BEACH.gateMinZ);
+  group.add(beachGateLantern);
+
+  // Rain drips falling off the front edge of the wooden cabin deck down toward the wet sand!
+  const deckEaveDrops = [];
+  const eaveRng = mulberry32(819);
+  for (let i = 0; i < 42; i++) {
+    const dx = -4.9 + (i / 41) * 9.8 + randRange(eaveRng, -0.1, 0.1);
+    const dz = DECK.maxZ + 0.08 + randRange(eaveRng, -0.05, 0.08);
+    deckEaveDrops.push(new THREE.Vector3(dx, DECK.topY - 0.36, dz));
+  }
+  const underDeckDrips = new DripCurtain(deckEaveDrops, DECK.topY - 0.36 - yBot, { color: '#bfd2dc', rate: 0.72 });
+  group.add(underDeckDrips.object);
+
+  return { coveLantern, beachStairLantern, beachGateLantern, underDeckDrips };
+}
+
 export function createHut(materials, textureBundle) {
   const group = new THREE.Group();
   group.name = 'stilt-cabin';
@@ -1314,6 +1571,7 @@ export function createHut(materials, textureBundle) {
   buildRailing(bag);
   buildWalls(bag);
   const roofInfo = buildUpperTerrace(bag, materials, group, textureBundle);
+  const beachInfo = buildBeachStairsAndCove(bag, materials, group, textureBundle);
   buildCeiling(bag);
   buildBed(bag, materials);
   const tableAnchors = buildTable(bag, materials);
@@ -1533,7 +1791,14 @@ export function createHut(materials, textureBundle) {
     interiorLamp.userData.halo.material.opacity = (0.2 + Math.sin(time * 2.7) * 0.025) * lampLevel;
     tableLantern.userData.flame.scale.setScalar(0.8 + Math.sin(time * 7.1 + 1.2) * 0.14);
     tableLantern.userData.halo.material.opacity = 0.2 * lampLevel * flicker;
-    for (const [idx, ln] of [roofInfo.glassLantern, roofInfo.tinLantern, roofInfo.stairLantern].entries()) {
+    for (const [idx, ln] of [
+      roofInfo.glassLantern,
+      roofInfo.tinLantern,
+      roofInfo.stairLantern,
+      beachInfo.coveLantern,
+      beachInfo.beachStairLantern,
+      beachInfo.beachGateLantern,
+    ].entries()) {
       if (!ln) continue;
       ln.userData.flame.scale.setScalar(0.76 + Math.sin(time * (7.4 + idx) + idx * 1.7) * 0.14);
       ln.userData.halo.material.opacity = 0.16 * lampLevel;
@@ -1546,6 +1811,7 @@ export function createHut(materials, textureBundle) {
     chimneySmoke.update(dt);
     leakDrips.update(dt, 1.15 + Math.min(0.35, lampLevel * 0.15));
     roofInfo.upperDrips?.update(dt, (0.6 + wind * 0.45) * rain);
+    beachInfo.underDeckDrips?.update(dt, (0.7 + wind * 0.45) * rain);
     weatherVane.rotation.y = Math.sin(time * 0.11) * 1.2 + Math.sin(time * 0.37) * 0.18;
     windows.uniforms.uTime.value += dt;
     windows.uniforms.uFlash.value = 0; // set by the world each frame

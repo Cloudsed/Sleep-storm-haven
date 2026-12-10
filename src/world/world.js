@@ -22,6 +22,8 @@ import {
   GLASS_CANOPY,
   TIN_CANOPY,
   STAIRS_UP,
+  BEACH_COVE,
+  STAIRS_BEACH,
 } from './layout.js';
 import { clamp, damp } from '../util/math.js';
 
@@ -123,6 +125,16 @@ export class World {
         look: new THREE.Vector3(1.4, UPPER_DECK_Y + 2.05, 6.2),
         name: '铁皮顶下的木椅',
         toast: '坐在铁皮顶下。雨点敲在波纹铁皮上，噼啪连成一片。',
+      },
+      {
+        id: 'underDeckSeat',
+        x: BEACH_COVE.chair.x,
+        z: BEACH_COVE.chair.z,
+        groundY: BEACH_COVE.floorY,
+        eye: new THREE.Vector3(BEACH_COVE.seatEye.x, BEACH_COVE.seatEye.y, BEACH_COVE.seatEye.z),
+        look: new THREE.Vector3(BEACH_COVE.seatLook.x, BEACH_COVE.seatLook.y, BEACH_COVE.seatLook.z),
+        name: '桩下干沙木椅',
+        toast: '坐在屋底的干沙上。背靠礁石，头顶木板挡雨，正前方是一整片雨海。',
       },
     ];
 
@@ -256,6 +268,27 @@ export class World {
     );
     scene.add(this.upperStairPoint);
 
+    // Under-deck sandy cove lantern + gentle underside plank wash + beach stair lantern.
+    this.coveLampPoint = new THREE.PointLight('#ffb76e', 8.5, 11.0, 1.8);
+    this.coveLampPoint.position.set(BEACH_COVE.lamp.x, BEACH_COVE.lamp.y, BEACH_COVE.lamp.z);
+    scene.add(this.coveLampPoint);
+
+    this.coveUnderDeckFill = new THREE.PointLight('#ffad60', 6.8, 11.5, 1.65);
+    this.coveUnderDeckFill.position.set(0.0, 6.05, 2.4);
+    scene.add(this.coveUnderDeckFill);
+
+    this.beachStairPoint = new THREE.PointLight('#ffb870', 4.6, 7.2, 2);
+    this.beachStairPoint.position.set(
+      STAIRS_BEACH.midMaxX - 0.05,
+      STAIRS_BEACH.midY + 1.15,
+      STAIRS_BEACH.midMinZ + 0.05
+    );
+    scene.add(this.beachStairPoint);
+
+    this.beachGatePoint = new THREE.PointLight('#ffb870', 4.2, 6.0, 2);
+    this.beachGatePoint.position.set(DECK.minX + 0.12, DECK.topY + 1.32 + CABIN_LIFT, STAIRS_BEACH.gateMinZ);
+    scene.add(this.beachGatePoint);
+
     this.lampAnchors = {
       porch: new THREE.Vector3(PORCH.smallLamp.x, PORCH.smallLamp.y + 0.06 + CABIN_LIFT, PORCH.smallLamp.z),
       eave: new THREE.Vector3(PORCH.hangingLamp.x, PORCH.hangingLamp.y + 0.05 + CABIN_LIFT, PORCH.hangingLamp.z),
@@ -371,6 +404,10 @@ export class World {
     this.upperGlassPoint.intensity = 7.4 * this.base.porch * lampScale * lampFlicker;
     this.upperTinPoint.intensity = 7.6 * this.base.porch * lampScale * (0.94 + lampFlicker * 0.06);
     this.upperStairPoint.intensity = 4.2 * this.base.porch * lampScale * lampFlicker;
+    this.coveLampPoint.intensity = 9.2 * Math.max(0.65, this.base.porch) * lampScale * lampFlicker;
+    this.coveUnderDeckFill.intensity = 7.4 * Math.max(0.65, this.base.porch) * lampScale * (0.94 + lampFlicker * 0.06);
+    this.beachStairPoint.intensity = 4.6 * Math.max(0.6, this.base.porch) * lampScale * lampFlicker;
+    this.beachGatePoint.intensity = 4.2 * Math.max(0.6, this.base.porch) * lampScale * lampFlicker;
 
     // Windows: warm from inside, dirty with rain, brighter in daylight.
     this.hut.windows.uniforms.uTime.value += dt;

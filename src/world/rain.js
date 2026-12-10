@@ -169,6 +169,8 @@ const RAIN_COMMON = /* glsl */ `
   uniform vec4 uGlassY;      // glass skylight backY, frontY, minZ, maxZ
   uniform vec4 uTinXZ;       // 2nd-floor corrugated tin min x, max x, min z, max z
   uniform vec4 uTinY;        // tin roof backY, frontY, minZ, maxZ
+  uniform vec4 uUnderDeckXZ; // under-deck sandy shelter min x, max x, min z, max z
+  uniform float uUnderDeckY; // underside of cabin deck planks (world Y)
   // Coherent gust front. uGustFront = (dirX, dirZ, front distance along dir,
   // front width). uGust is the burst envelope, uGustArrival is the local
   // 0..1 "the front has passed the camera" factor and uGustMist thickens the
@@ -321,10 +323,20 @@ const RAIN_COMMON = /* glsl */ `
     return inside * below;
   }
 
+  // Dry sandy cove directly beneath the stilt cabin's wooden deck planks.
+  float underDeckShield(vec3 p) {
+    float inside = smoothstep(uUnderDeckXZ.x - 0.35, uUnderDeckXZ.x + 0.15, p.x);
+    inside *= 1.0 - smoothstep(uUnderDeckXZ.y - 0.15, uUnderDeckXZ.y + 0.35, p.x);
+    inside *= smoothstep(uUnderDeckXZ.z - 0.35, uUnderDeckXZ.z + 0.15, p.z);
+    inside *= 1.0 - smoothstep(uUnderDeckXZ.w - 0.18, uUnderDeckXZ.w + 0.28, p.z);
+    float below = smoothstep(-0.08, 0.55, uUnderDeckY - p.y);
+    return inside * below;
+  }
+
   float rainShield(vec3 p) {
     return clamp(
       roofShield(p) + canopyShield(p) + shelterShield(p) + caveShield(p) + nookShield(p) +
-      glassRoofShield(p) + tinRoofShield(p) + personalShield(p),
+      glassRoofShield(p) + tinRoofShield(p) + underDeckShield(p) + personalShield(p),
       0.0,
       1.0
     );
@@ -990,6 +1002,12 @@ export class StormRain {
       },
       uTinY: {
         value: new THREE.Vector4(TIN_CANOPY.backY + CABIN_LIFT, TIN_CANOPY.frontY + CABIN_LIFT, TIN_CANOPY.minZ, TIN_CANOPY.maxZ),
+      },
+      uUnderDeckXZ: {
+        value: new THREE.Vector4(DECK.minX, DECK.maxX, DECK.minZ, DECK.maxZ),
+      },
+      uUnderDeckY: {
+        value: DECK_Y - DECK.thickness,
       },
     };
     // Kept for callers that used to reach into the material uniforms.

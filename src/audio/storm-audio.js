@@ -181,6 +181,9 @@ export class StormAudio {
     // Stone rock-cave immersion (0..1): darker exterior rumble, deeper cavern
     // reverb, and slow sparse echoing stone drips.
     this._caveAmount = 0;
+    // Under-deck sandy cove immersion (0..1): sea-level rain hitting open water
+    // (primary) + overhead wooden deck planks + subtle back-rock alcove echo.
+    this._underDeckAmount = 0;
 
     // Sleep-grade user soundscape mixer overrides (all neutral at default so
     // the spatial scene mix works out-of-the-box, while letting listeners
@@ -439,6 +442,14 @@ export class StormAudio {
     const next = clamp01(Number(amount));
     if (!Number.isFinite(next) || Math.abs(next - this._caveAmount) < 1e-4) return;
     this._caveAmount = next;
+    this._applyEnvironment(0.65);
+  }
+
+  /** Under-deck sandy cove acoustics: rain hitting sea (lead) + overhead wood deck + back rock echo. */
+  setUnderDeck(amount = 0) {
+    const next = clamp01(Number(amount));
+    if (!Number.isFinite(next) || Math.abs(next - this._underDeckAmount) < 1e-4) return;
+    this._underDeckAmount = next;
     this._applyEnvironment(0.65);
   }
 
@@ -1346,7 +1357,8 @@ export class StormAudio {
       this._glassOverheadAmount(),
       this._tinOverheadAmount(),
       this._bigCanopyAmount(),
-      this._personalAmount()
+      this._personalAmount(),
+      this._underDeckAmount
     );
 
     // Droplet ticks riding on the rain. Kept sparse and delicate: rising-pitch
@@ -1460,6 +1472,14 @@ export class StormAudio {
     // Rope bridge: very occasional tension creak while standing on it.
     if (this._bridgeAmbience > 0.05 && rnd() < 0.01 + 0.05 * this._bridgeAmbience) {
       this._bridgeCreak(0.22 + rnd() * 0.3);
+    }
+
+    // Under-deck sandy cove: subtle fat raindrops tapping the wooden deck planks overhead.
+    if (this._underDeckAmount > 0.15 && s.rain > 0.08) {
+      const deckLoad = (0.35 + 0.65 * s.rain) * (0.65 + 0.35 * s.storm) * this._underDeckAmount;
+      if (rnd() < 0.08 + 0.24 * deckLoad) {
+        this._deckPlankDrop(0.5 + rnd() * 0.65);
+      }
     }
 
     // Occasional larger gust during heavy weather.
@@ -1600,7 +1620,8 @@ export class StormAudio {
     const leafActivity = this._leafActivity() * (1 - 0.85 * cave);
     const glassAmt = this._glassOverheadAmount();
     const tinAmt = this._tinOverheadAmount();
-    const canopyRoofMute = clamp01(Math.max(leafActivity, glassAmt, tinAmt));
+    const underDeck = clamp01(this._underDeckAmount);
+    const canopyRoofMute = clamp01(Math.max(leafActivity, glassAmt, tinAmt, underDeck));
     const anyCanopy = clamp01(Math.max(canopyRoofMute, bigCanopy, personal));
     const bridgeAmt = clamp01(this._bridgeAmbience);
     const bridgeFlowDuck = clamp01(Math.max(personal, bridgeAmt));
@@ -1608,7 +1629,8 @@ export class StormAudio {
     // --- cabin / canopy / cave boundaries ----------------------------------
     // An open window lets some of the outside low-pass open up again; big and
     // personal umbrellas, the refuge roof and the rock cave each sculpt the
-    // wider weather with smooth psychoacoustic occlusion.
+    // wider weather with smooth psychoacoustic occlusion. Under the stilt deck
+    // on the sandy beach, the front faces wide open to the rainy sea!
     const openCutoff = Math.min(18000, this._ctx.sampleRate * 0.44);
     const windowLift = this._windowOpen ? 1 : 0;
     const exposedInside = clamp01(inside * (1 - 0.62 * windowLift));
@@ -1617,9 +1639,10 @@ export class StormAudio {
     const bigCut = openCutoff * Math.pow(0.24, bigCanopy);
     const personalCut = openCutoff * Math.pow(0.26, personal);
     const overheadCut = openCutoff * Math.pow(0.20, overheadAmount);
+    const underDeckCut = openCutoff * Math.pow(0.58, underDeck);
     set(
       n.outsideFilter.frequency,
-      Math.min(insideCut, caveCut, bigCut, personalCut, overheadCut)
+      Math.min(insideCut, caveCut, bigCut, personalCut, overheadCut, underDeckCut)
     );
     setGain(
       n.outsideBus,
@@ -1627,13 +1650,14 @@ export class StormAudio {
         (1 - 0.20 * cave) *
         (1 - 0.18 * bigCanopy) *
         (1 - 0.28 * personal) *
-        (1 - 0.26 * overheadAmount)
+        (1 - 0.26 * overheadAmount) *
+        (1 - 0.18 * underDeck)
     );
 
     // --- reverb wet balance --------------------------------------------------
     setGain(
       n.reverbReturn,
-      (0.14 + 0.48 * s.reverb + 0.08 * storm + 0.30 * cave) * revMul
+      (0.14 + 0.48 * s.reverb + 0.08 * storm + 0.30 * cave + 0.24 * underDeck) * revMul
     );
 
     // --- rain: silky far curtain / dense mid / water-surface shimmer / deck ---
@@ -1681,7 +1705,8 @@ export class StormAudio {
         seaBase *
         (0.5 + 0.55 * storm) *
         (1 - 0.50 * bridgeFlowDuck) *
-        (1 - 0.38 * cave)
+        (1 - 0.38 * cave) *
+        (1 - 0.30 * underDeck)
     );
     setGain(
       n.seaFoamGain,
@@ -1689,7 +1714,8 @@ export class StormAudio {
         seaBase *
         (0.35 + 0.65 * storm) *
         (1 - 0.75 * bridgeFlowDuck) *
-        (1 - 0.50 * cave)
+        (1 - 0.50 * cave) *
+        (1 - 0.22 * underDeck)
     );
 
     // --- rain drumming on the wooden cabin roof (rich, warm, womb-like indoors) ---
@@ -1802,6 +1828,14 @@ export class StormAudio {
     setGain(n.tinPatterGain, 0.52 * pavLoad);
     setGain(n.tinImpactBus, 0.66 * tinAmt * rainMul * surfMul);
     setGain(n.sampleTinBus, 1.16 * tinAmt * cc0Scale);
+
+    // --- Under-deck sandy cove: rain hitting open sea (primary hero) +
+    // overhead wooden deck planks + subtle coastal rock-wall echo behind you ---
+    const coveRain = (0.40 + 0.60 * rain) * (0.72 + 0.28 * storm) * rainMul;
+    setGain(n.seaRainBus, 0.96 * underDeck * coveRain * Math.max(0.85, surfMul * 0.92));
+    setGain(n.deckPlankBus, 0.56 * underDeck * coveRain * surfMul);
+    setGain(n.deckPlankImpactBus, 0.62 * underDeck * rainMul * surfMul);
+    setGain(n.rockEchoGain, 0.26 * underDeck * revMul);
   }
 
   /**
@@ -1947,6 +1981,10 @@ export class StormAudio {
     await tick();
     if (this._disposed) return null;
 
+    p.seaRain = this._makeSeaRainPcm(sr, 12, 0x6a9d2c4f);
+    await tick();
+    if (this._disposed) return null;
+
     // Warm muffled wooden cabin roof patter: 100% broadband damped wood-shingle
     // impacts (ZERO 95–340 Hz pitch-dropping sine oscillators, which previously
     // caused hollow "gurgling / bamboo-knocking" artifacts in P2 cabin & P7).
@@ -2006,6 +2044,7 @@ export class StormAudio {
       rumble: this._pcmToAudioBuffer(pcm.rumble),
       rainPatter: this._pcmToAudioBuffer(pcm.rainPatter),
       waterRain: this._pcmToAudioBuffer(pcm.waterRain),
+      seaRain: this._pcmToAudioBuffer(pcm.seaRain),
       roofPatter: this._pcmToAudioBuffer(pcm.roofPatter),
       leafPatter: this._pcmToAudioBuffer(pcm.leafPatter),
       surf: this._pcmToAudioBuffer(pcm.surf),
@@ -2235,6 +2274,75 @@ export class StormAudio {
         if (a > peak) peak = a;
       }
       const scale = peak > 1e-5 ? 0.82 / peak : 1;
+      for (let i = 0; i < len; i++) data[i] *= scale;
+    }
+
+    return channels;
+  }
+
+  /**
+   * "水打海面" — Dense broadband rain striking open coastal sea water at
+   * shoreline level. Pure unpitched water-on-water micro-splash physics
+   * (ZERO rising-sine gurgling bubbles): hundreds of layered crisp micro-sprays
+   * and gentle mid-band water-sheet splashes create a silky, enveloping
+   * open-sea rainfall curtain.
+   */
+  _makeSeaRainPcm(sr, seconds, seed) {
+    const len = Math.max(1, Math.floor(seconds * sr));
+    const channels = [new Float32Array(len), new Float32Array(len)];
+    const count = Math.floor(295 * seconds);
+    const slot = len / count;
+    const invSr = 1 / sr;
+
+    for (let ch = 0; ch < 2; ch++) {
+      const data = channels[ch];
+      const rnd = mulberry32((seed + ch * 0x3c6ef372) >>> 0);
+
+      for (let n = 0; n < count; n++) {
+        const start = Math.min(len - 1, Math.floor((n + rnd()) * slot));
+        const heavy = rnd() < 0.22;
+        const amp = heavy
+          ? 0.42 + 0.58 * Math.pow(rnd(), 1.35)
+          : 0.14 + 0.52 * Math.pow(rnd(), 1.6);
+
+        // Short crisp water-crown spray (1.2–4.2 ms) + softer water-sheet tail (5–15 ms)
+        const sprayTau = heavy ? 0.0024 + rnd() * 0.0022 : 0.0011 + rnd() * 0.0018;
+        const sheetTau = heavy ? 0.0075 + rnd() * 0.0085 : 0.0038 + rnd() * 0.0055;
+        const dur = Math.min(len, Math.max(20, Math.floor(sheetTau * 4.8 * sr)));
+        const attackSamples = Math.max(4, Math.floor((0.0005 + rnd() * 0.0007) * sr));
+        const attackStep = Math.PI / attackSamples;
+
+        const sprayDec = Math.exp(-invSr / sprayTau);
+        const sheetDec = Math.exp(-invSr / sheetTau);
+        // Bandpass coefficients via 1-pole LP - 1-pole HP (pure broadband water splatter)
+        const lpA = heavy ? 0.24 + rnd() * 0.18 : 0.36 + rnd() * 0.26;
+        const hpA = heavy ? 0.07 + rnd() * 0.06 : 0.12 + rnd() * 0.10;
+        let sprayEnv = 1;
+        let sheetEnv = 1;
+        let lp1 = 0;
+        let lp2 = 0;
+
+        for (let k = 0; k < dur; k++) {
+          const attack = k < attackSamples ? 0.5 - 0.5 * Math.cos(attackStep * k) : 1;
+          const w = rnd() * 2 - 1;
+          lp1 += lpA * (w - lp1);
+          lp2 += hpA * (lp1 - lp2);
+          const splash = lp1 - lp2; // crisp water-surface splash band (~500–5500 Hz)
+          const sheet = lp2 * 0.65; // soft lower water-surface body
+          const v = splash * sprayEnv * 0.85 + sheet * sheetEnv * 0.35;
+          sprayEnv *= sprayDec;
+          sheetEnv *= sheetDec;
+          const idx = start + k;
+          data[idx >= len ? idx - len : idx] += v * attack * amp;
+        }
+      }
+
+      let peak = 0;
+      for (let i = 0; i < len; i++) {
+        const a = Math.abs(data[i]);
+        if (a > peak) peak = a;
+      }
+      const scale = peak > 1e-5 ? 0.84 / peak : 1;
       for (let i = 0; i < len; i++) data[i] *= scale;
     }
 
@@ -2608,6 +2716,10 @@ export class StormAudio {
     const tinRoofBus = gain(0);
     const tinImpactBus = gain(0);
     const sampleTinBus = gain(0);
+    const seaRainBus = gain(0);
+    const deckPlankBus = gain(0);
+    const deckPlankImpactBus = gain(0);
+    const rockEchoGain = gain(0);
     const fireBus = gain();
     const interiorBus = gain();
     const mastBus = gain();
@@ -2698,6 +2810,52 @@ export class StormAudio {
     tinRoofBus.connect(mix);
     tinImpactBus.connect(mix);
     sampleTinBus.connect(mix);
+    seaRainBus.connect(mix);
+    deckPlankBus.connect(mix);
+    deckPlankImpactBus.connect(mix);
+
+    // Coastal back-rock alcove echo: short dual-tap stereo stone slapback
+    // (41 ms L / 57 ms R, stone-damped 260–1850 Hz) gated strictly by underDeck.
+    const rockEchoIn = gain(1);
+    const rockEchoHP = filter('highpass', 260, 0.6);
+    const rockEchoLP = filter('lowpass', 1850, 0.6);
+    const rockDelayL = ctx.createDelay(0.15);
+    rockDelayL.delayTime.value = 0.041;
+    const rockDelayR = ctx.createDelay(0.15);
+    rockDelayR.delayTime.value = 0.057;
+    const rockFbL = gain(0.18);
+    const rockFbR = gain(0.16);
+    const rockPanL = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    const rockPanR = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    if (rockPanL) rockPanL.pan.value = -0.46;
+    if (rockPanR) rockPanR.pan.value = 0.46;
+    rockEchoIn.connect(rockEchoHP);
+    rockEchoHP.connect(rockEchoLP);
+    rockEchoLP.connect(rockDelayL);
+    rockEchoLP.connect(rockDelayR);
+    rockDelayL.connect(rockFbL);
+    rockFbL.connect(rockDelayR);
+    rockDelayR.connect(rockFbR);
+    rockFbR.connect(rockDelayL);
+    if (rockPanL && rockPanR) {
+      rockDelayL.connect(rockPanL);
+      rockDelayR.connect(rockPanR);
+      rockPanL.connect(rockEchoGain);
+      rockPanR.connect(rockEchoGain);
+    } else {
+      rockDelayL.connect(rockEchoGain);
+      rockDelayR.connect(rockEchoGain);
+    }
+    rockEchoGain.connect(mix);
+    const echoFeedSea = gain(0.55);
+    const echoFeedDeck = gain(0.72);
+    const echoFeedDeckImp = gain(0.85);
+    seaRainBus.connect(echoFeedSea);
+    echoFeedSea.connect(rockEchoIn);
+    deckPlankBus.connect(echoFeedDeck);
+    echoFeedDeck.connect(rockEchoIn);
+    deckPlankImpactBus.connect(echoFeedDeckImp);
+    echoFeedDeckImp.connect(rockEchoIn);
 
     const winClosedTrem = gain(0.95);
     const winOpenTrem = gain(0.9);
@@ -2730,6 +2888,9 @@ export class StormAudio {
     send(windBus, 0.09);
     send(seaBus, 0.17);
     send(roofBus, 0.07);
+    send(seaRainBus, 0.22);
+    send(deckPlankBus, 0.20);
+    send(deckPlankImpactBus, 0.26);
     send(umbrellaBus, 0.05);
     send(umbrellaImpactBus, 0.08);
     send(umbrellaMechBus, 0.13);
@@ -3182,6 +3343,35 @@ export class StormAudio {
     candleBodyLP.connect(candleBodyGain);
     candleBodyGain.connect(candleBus);
 
+    // ------------------------------- under-deck sandy cove: sea-rain & planks
+    // Primary hero bed: rain hitting open sea water directly in front of the
+    // beach chair (crisp, silky broadband sea-surface rainfall).
+    const seaRainHP = filter('highpass', 320, 0.55);
+    const seaRainPeak = filter('peaking', 1650, 0.7);
+    seaRainPeak.gain.value = 1.8;
+    const seaRainLP = filter('lowpass', 6400, 0.55);
+    const seaRainA = startLoop(b.seaRain, 1.0, 0.14);
+    const seaRainB = startLoop(b.seaRain, 0.983, 0.61);
+    seaRainA.connect(seaRainHP);
+    seaRainB.connect(seaRainHP);
+    seaRainHP.connect(seaRainPeak);
+    seaRainPeak.connect(seaRainLP);
+    seaRainLP.connect(seaRainBus);
+
+    // Secondary layer: rain pattering onto the wooden deck boards directly
+    // overhead (uses our clean broadband roofPatter with warm timber-board EQ).
+    const deckPlankHP = filter('highpass', 190, 0.6);
+    const deckPlankPeak = filter('peaking', 680, 0.85);
+    deckPlankPeak.gain.value = 1.6;
+    const deckPlankLP = filter('lowpass', 2350, 0.55);
+    const deckPlankA = startLoop(b.roofPatter, 0.972, 0.27);
+    const deckPlankB = startLoop(b.roofPatter, 1.028, 0.74);
+    deckPlankA.connect(deckPlankHP);
+    deckPlankB.connect(deckPlankHP);
+    deckPlankHP.connect(deckPlankPeak);
+    deckPlankPeak.connect(deckPlankLP);
+    deckPlankLP.connect(deckPlankBus);
+
     // ---------------------------------------------------------- slow LFOs
     // Gain modulation is always applied through the tremolo nodes above.
     makeLfo(0.043, [
@@ -3255,6 +3445,10 @@ export class StormAudio {
       [glassPatterB.playbackRate, 0.0034],
       [tinPatterA.playbackRate, 0.0035],
       [tinPatterB.playbackRate, 0.0039],
+      [seaRainA.playbackRate, 0.0038],
+      [seaRainB.playbackRate, 0.0042],
+      [deckPlankA.playbackRate, 0.0045],
+      [deckPlankB.playbackRate, 0.0041],
     ]);
 
     this._nodes = {
@@ -3340,6 +3534,10 @@ export class StormAudio {
       tinRoofBus,
       tinImpactBus,
       sampleTinBus,
+      seaRainBus,
+      deckPlankBus,
+      deckPlankImpactBus,
+      rockEchoGain,
       sampleTinHP,
       sampleTinLP,
       tinPatterGain,
@@ -3921,6 +4119,68 @@ export class StormAudio {
    * (no tonal sine thump, so banana leaves sound like wet waxy foliage splats
    * rather than hollow bamboo tubes).
    */
+  /**
+   * Single fat raindrop striking the wooden deck planks directly overhead when
+   * seated on the dry sand underneath the stilt cabin. Pure damped broadband
+   * wood-board tap + tiny splash (ZERO pitched sine oscillators).
+   */
+  _deckPlankDrop(strength = 0.65) {
+    const ctx = this._ctx;
+    if (!ctx || !this._ready || this._disposed) return;
+    const bus = this._nodes && this._nodes.deckPlankImpactBus;
+    if (!bus) return;
+    const p = clamp(Number.isFinite(Number(strength)) ? Number(strength) : 0.65, 0.1, 1.5);
+    const now = ctx.currentTime + rand(0.005, 0.03);
+    const panner = this._panner(rand(-0.78, 0.78));
+    if (!panner) return;
+    panner.connect(bus);
+    const send = this._gain(0.18);
+    panner.connect(send);
+    send.connect(this._nodes.reverbSend);
+
+    const nodes = [panner, send];
+    const sources = [];
+
+    // Damped timber-board thump (short filtered noise burst, ~340–820 Hz)
+    const wood = ctx.createBufferSource();
+    wood.buffer = this._buffers.pink;
+    wood.playbackRate.value = rand(0.75, 1.25);
+    const wBp = this._filter('bandpass', rand(340, 820), rand(1.1, 1.8));
+    const wGain = this._gain(0.0001);
+    const wDur = rand(0.012, 0.028);
+    const wPeak = rand(0.022, 0.052) * p;
+    wGain.gain.setValueAtTime(0.0001, now);
+    wGain.gain.linearRampToValueAtTime(wPeak, now + 0.0018);
+    wGain.gain.exponentialRampToValueAtTime(0.0001, now + wDur);
+    wood.connect(wBp);
+    wBp.connect(wGain);
+    wGain.connect(panner);
+    wood.start(now, rand(0, 6));
+    wood.stop(now + wDur + 0.03);
+    nodes.push(wood, wBp, wGain);
+    sources.push(wood);
+
+    // Brief wet-board surface splash (~1.4–2.6 kHz)
+    const spl = ctx.createBufferSource();
+    spl.buffer = this._buffers.white;
+    spl.playbackRate.value = rand(1.0, 1.6);
+    const sBp = this._filter('bandpass', rand(1400, 2600), 1.0);
+    const sGain = this._gain(0.0001);
+    const sDur = rand(0.007, 0.016);
+    sGain.gain.setValueAtTime(0.0001, now);
+    sGain.gain.linearRampToValueAtTime(wPeak * 0.42, now + 0.0012);
+    sGain.gain.exponentialRampToValueAtTime(0.0001, now + sDur);
+    spl.connect(sBp);
+    sBp.connect(sGain);
+    sGain.connect(panner);
+    spl.start(now, rand(0, 6));
+    spl.stop(now + sDur + 0.03);
+    nodes.push(spl, sBp, sGain);
+    sources.push(spl);
+
+    this._onAllEnded(sources, nodes);
+  }
+
   _leafRoofImpact(heavy = false) {
     const ctx = this._ctx;
     if (!ctx || !this._ready || this._disposed) return;

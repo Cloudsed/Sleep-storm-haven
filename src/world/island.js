@@ -168,6 +168,7 @@ export class StormIsland {
     scene.add(this.group);
 
     this.#buildMainIsland();
+    this.#buildSandyCove();
     this.#buildOutcrops();
     this.#buildMidgroundSkerries();
     this.#buildDistantHeadlands();
@@ -188,41 +189,58 @@ export class StormIsland {
   }
 
   #buildMainIsland() {
-    // Big mass under the deck. The cabin is deliberately perched high.
+    // Submerged volcanic foundation shifted slightly north so the front
+    // under-deck tidal cove is a clean, natural sandy beach sloping to the sea.
     this.#rock({
       detail: 4,
-      sx: 16.5,
-      sy: 6.5,
-      sz: 14.5,
+      sx: 15.5,
+      sy: 5.8,
+      sz: 12.8,
       seed: 4.2,
-      roughness: 0.33,
-      jag: 1.4,
+      roughness: 0.30,
+      jag: 1.3,
       x: 0,
-      y: -4.6,
-      z: 0,
+      y: -5.4,
+      z: -3.2,
       ry: 0.4,
     });
 
-    // Lower shelf that breaks the waterline.
-    this.#rock({
-      detail: 3,
-      sx: 12.2,
-      sy: 3.4,
-      sz: 11.5,
-      seed: 9.7,
-      roughness: 0.4,
-      jag: 1.8,
-      x: -0.7,
-      y: -1.55,
-      z: 0.5,
-      ry: 1.7,
-      cast: false,
-    });
+    // Protective dark basalt rock backing wall rising snugly behind the
+    // under-deck sandy cove (z < -1.8), sheltering the beach chair from behind
+    // while leaving the front south (+Z) sea view wide open.
+    const backRocks = [
+      // Central protective rock buttress directly behind the beach chair
+      [0.0, 2.3, -3.55, 3.8, 3.6, 2.0, 14.3],
+      [-2.85, 2.1, -3.25, 2.6, 3.3, 2.1, 21.7],
+      [2.95, 2.15, -3.35, 2.7, 3.4, 2.1, 33.4],
+      // Low sheltered stone lip tucked close behind the chair for safety
+      [-1.15, 1.55, -2.25, 1.85, 1.65, 1.05, 42.1],
+      [1.25, 1.60, -2.30, 1.95, 1.75, 1.05, 53.8],
+      [0.05, 1.45, -2.42, 2.1, 1.85, 0.95, 67.2],
+      // Low flanking coastal rock edges framing far left/right of the sandy cove
+      [-6.8, 0.45, 0.4, 2.1, 1.75, 2.8, 19.6],
+      [6.4, 0.55, 1.1, 2.2, 1.85, 2.9, 27.9],
+    ];
+    for (const [x, y, z, sx, sy, sz, seed] of backRocks) {
+      this.#rock({
+        detail: 3,
+        sx,
+        sy,
+        sz,
+        seed,
+        roughness: 0.36,
+        jag: 1.45,
+        x,
+        y,
+        z,
+        ry: seed * 0.37,
+      });
+    }
 
-    // Broad wet shoulders around the base, just above the waves.
+    // Broad wet shoulders around the outer island perimeter, just above the waves.
     const shoulders = [
-      [-8.5, -0.7, 6.2, 3.7, 1.5, 3.2, 11.1],
-      [8.4, -0.8, 4.4, 4.0, 1.7, 3.4, 3.3],
+      [-8.5, -0.7, 6.2, 3.5, 1.4, 3.0, 11.1],
+      [8.4, -0.8, 4.4, 3.8, 1.6, 3.2, 3.3],
       [3.5, -0.9, -8.4, 5.0, 2.0, 3.5, 8.4],
       [-7.7, -0.8, -6.8, 3.6, 1.6, 3.2, 2.2],
     ];
@@ -242,6 +260,95 @@ export class StormIsland {
         cast: false,
       });
     }
+  }
+
+  /**
+   * Sculpted sandy tidal beach replacing the old rocky shoal beneath the cabin.
+   * Forms a flat dry-sand floor directly beneath the stilt deck (y ≈ 1.62 m)
+   * that transitions naturally into a dark wet-sand shoreline sloping gently
+   * into the rain-pattered ocean waves.
+   */
+  #buildSandyCove() {
+    const width = 22.0;
+    const depth = 19.5;
+    const segX = 72;
+    const segZ = 64;
+    const geo = new THREE.PlaneGeometry(width, depth, segX, segZ);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    const col = new THREE.Color();
+    const dryCol = new THREE.Color('#c8b493');
+    const dampCol = new THREE.Color('#6f6350');
+    const wetCol = new THREE.Color('#2d2e2a');
+
+    // Center plane at (0, 0, 2.25) so z covers [-7.5, +12.0]
+    const offsetZ = 2.25;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i) + offsetZ;
+      pos.setZ(i, z);
+
+      // Gentle sandy cove silhouette: wide sheltered dry shelf under the cabin
+      // (x in [-5.0, 4.8], z in [-2.2, 5.1]), sloping smoothly into the sea
+      // toward +Z and curving naturally down along the ±X flanks.
+      const micro = (fbm2(x * 0.55 + 3.1, z * 0.55 - 1.7, 3) - 0.5) * 0.10;
+      const ripple = Math.sin(z * 2.4 + Math.sin(x * 0.7) * 1.1) * 0.018;
+
+      // Distance outside the sheltered dry sand floor
+      const dxDry = Math.max(0, Math.abs(x) - 4.75);
+      const dzFront = Math.max(0, z - 5.05);
+      const dzBack = Math.max(0, -1.8 - z);
+
+      // Smooth front beach slope down to waterline (y=0 around z≈8.8) & seabed
+      let y = 1.62;
+      if (dzFront > 0) {
+        const t = clamp(dzFront / 6.2, 0, 1);
+        const smooth = t * t * (3 - 2 * t);
+        y -= smooth * 3.15 + dzFront * 0.08;
+      }
+      if (dxDry > 0) {
+        const tx = clamp(dxDry / 5.2, 0, 1);
+        y -= tx * tx * 3.45;
+      }
+      if (dzBack > 0) {
+        // Tuck cleanly under the back rock cliff
+        y += clamp(dzBack / 3.5, 0, 1) * 0.45 - Math.max(0, dzBack - 3.0) * 0.85;
+      }
+
+      // Flatten right around the chair & walkable dry sand so furniture sits flush
+      const flatZone =
+        (1 - clamp((Math.abs(x) - 3.8) / 1.4, 0, 1)) *
+        (1 - clamp((Math.abs(z - 1.6) - 2.9) / 1.2, 0, 1));
+      y += (micro + ripple) * (1 - 0.72 * flatZone);
+      pos.setY(i, y);
+
+      // Vertex dry/damp/wet shading: pale dry sand under the deck eaves,
+      // smooth damp fringe at the drip-line, dark glossy wet sand at the shore.
+      const inDeckX = 1 - clamp((Math.abs(x) - 4.75) / 0.85, 0, 1);
+      const inDeckZ =
+        clamp((z + 4.9) / 0.8, 0, 1) * (1 - clamp((z - 4.65) / 0.95, 0, 1));
+      const dryAmt = clamp(inDeckX * inDeckZ * clamp((y - 1.25) / 0.3, 0, 1), 0, 1);
+      const shoreWet = 1 - clamp((y - 0.35) / 0.95, 0, 1);
+
+      col.copy(dampCol).lerp(dryCol, dryAmt);
+      col.lerp(wetCol, clamp(shoreWet * 0.88 + (1 - dryAmt) * 0.35, 0, 1));
+      const grainVar = 0.94 + (fbm2(x * 1.9 + 7.2, z * 1.9 - 3.4, 2) - 0.5) * 0.14;
+      col.multiplyScalar(grainVar);
+      colors[i * 3] = col.r;
+      colors[i * 3 + 1] = col.g;
+      colors[i * 3 + 2] = col.b;
+    }
+
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    geo.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geo, this.materials.sand);
+    mesh.name = 'sandy-beach-cove';
+    mesh.receiveShadow = true;
+    mesh.castShadow = false;
+    this.group.add(mesh);
+    this.sandyBeach = mesh;
   }
 
   #buildOutcrops() {
@@ -429,6 +536,10 @@ export class StormIsland {
     for (let i = 0; i < 26; i++) {
       const angle = rng() * Math.PI * 2;
       const radius = randRange(rng, 7.5, 13.5);
+      const px = Math.cos(angle) * radius;
+      const pz = Math.sin(angle) * radius;
+      // Keep the front sandy beach cove & sea sightline completely clean & open.
+      if (Math.abs(px) < 6.0 && pz > 3.2) continue;
       const s = randRange(rng, 0.3, 1.2);
       const geo = deformRockGeometry({
         detail: 2,
@@ -441,7 +552,7 @@ export class StormIsland {
       });
       const m = new THREE.Matrix4();
       m.makeRotationY(rng() * Math.PI * 2);
-      m.setPosition(Math.cos(angle) * radius, randRange(rng, 0.2, 2.2), Math.sin(angle) * radius);
+      m.setPosition(px, randRange(rng, 0.2, 2.2), pz);
       geo.applyMatrix4(m);
       geos.push(geo);
     }

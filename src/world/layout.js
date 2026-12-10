@@ -57,6 +57,39 @@ export const STAIRS_UP = {
   landingMinZ: -4.72,
 };
 
+// Sandy beach cove directly beneath the stilt cabin & walkable coastal stairs
+// descending from the south-west deck gate down to the dry sheltered sand.
+export const BEACH_COVE = {
+  floorY: 1.62,
+  chair: { x: 0.0, z: -0.22, rotation: 0 },
+  sideTable: { x: 1.12, z: 0.24 },
+  lamp: { x: 1.12, y: 2.26, z: 0.24 },
+  seatEye: { x: 0.0, y: 2.82, z: -0.32 },
+  seatLook: { x: 0.0, y: 3.72, z: 14.0 },
+  dryMinX: -4.95,
+  dryMaxX: 4.95,
+  dryMinZ: -2.0,
+  dryMaxZ: 4.9,
+};
+
+export const STAIRS_BEACH = {
+  gateMinZ: 3.65,
+  gateMaxZ: 4.75,
+  upperMinX: -6.45,
+  upperMaxX: -5.48,
+  upperStartZ: 3.72,
+  upperEndZ: -0.22,
+  midY: 4.65,
+  midMinX: -6.45,
+  midMaxX: -4.58,
+  midMinZ: -1.18,
+  midMaxZ: -0.18,
+  lowerMinX: -5.42,
+  lowerMaxX: -4.58,
+  lowerStartZ: -0.18,
+  lowerEndZ: 3.65,
+};
+
 export const GLASS_CANOPY = {
   minX: -3.80,
   maxX: -0.80,
@@ -138,6 +171,35 @@ const lerpY = (a, b, t) => a + (b - a) * Math.max(0, Math.min(1, t));
 // and climb the rock without a teleport.
 export const WALK_AREAS = [
   { minX: -4.88, maxX: 4.88, minZ: -4.3, maxZ: 4.88, groundY: GROUND_Y, tag: 'deck' },
+  // West deck gate -> 2-flight coastal wooden staircase down to the sandy beach cove.
+  {
+    minX: -6.42, maxX: -4.82, minZ: STAIRS_BEACH.gateMinZ + 0.06, maxZ: STAIRS_BEACH.gateMaxZ - 0.06,
+    groundY: GROUND_Y, tag: 'beachStairGate',
+  },
+  {
+    minX: STAIRS_BEACH.upperMinX + 0.04, maxX: STAIRS_BEACH.upperMaxX - 0.04,
+    minZ: STAIRS_BEACH.upperEndZ - 0.05, maxZ: STAIRS_BEACH.upperStartZ + 0.12,
+    ground: (x, z) => lerpY(GROUND_Y, STAIRS_BEACH.midY, (STAIRS_BEACH.upperStartZ - z) / (STAIRS_BEACH.upperStartZ - STAIRS_BEACH.upperEndZ)),
+    tag: 'beachStairUpper',
+  },
+  {
+    minX: STAIRS_BEACH.midMinX + 0.04, maxX: STAIRS_BEACH.midMaxX - 0.04,
+    minZ: STAIRS_BEACH.midMinZ + 0.05, maxZ: STAIRS_BEACH.midMaxZ + 0.06,
+    groundY: STAIRS_BEACH.midY, tag: 'beachMidLanding',
+  },
+  {
+    minX: STAIRS_BEACH.lowerMinX + 0.04, maxX: STAIRS_BEACH.lowerMaxX - 0.04,
+    minZ: STAIRS_BEACH.lowerStartZ - 0.06, maxZ: STAIRS_BEACH.lowerEndZ + 0.14,
+    ground: (x, z) => lerpY(STAIRS_BEACH.midY, BEACH_COVE.floorY, (z - STAIRS_BEACH.lowerStartZ) / (STAIRS_BEACH.lowerEndZ - STAIRS_BEACH.lowerStartZ)),
+    tag: 'beachStairLower',
+  },
+  // Dry sheltered sandy cove directly underneath the stilt cabin + wet beach slope to waterline.
+  { minX: -4.85, maxX: 4.35, minZ: -1.15, maxZ: 5.15, groundY: BEACH_COVE.floorY, tag: 'beachDrySand' },
+  {
+    minX: -4.25, maxX: 4.25, minZ: 5.05, maxZ: 7.45,
+    ground: (x, z) => lerpY(BEACH_COVE.floorY, 0.72, (z - 5.15) / 2.3),
+    tag: 'beachWetShore',
+  },
   // Exterior wooden staircase along the west side of the cabin up to the 2nd-floor terrace.
   {
     minX: -4.88, maxX: -4.16, minZ: -3.38, maxZ: 1.54,
@@ -223,35 +285,43 @@ export const BRIDGE_PATH = {
 };
 
 // Axis-aligned blockers. The player is a circle with a small radius.
-// 1st-floor blockers carry maxY so they never obstruct movement on the 2nd floor.
+// 1st-floor blockers carry minY/maxY so they never obstruct movement on the
+// 2nd floor OR down on the sandy beach cove directly underneath the cabin.
+const FLOOR1_MIN_Y = GROUND_Y - 0.6;
 const FLOOR1_MAX_Y = GROUND_Y + 2.5;
 const FLOOR2_MIN_Y = UPPER_DECK_Y - 0.15;
+const BEACH_MAX_Y = BEACH_COVE.floorY + 2.2;
 
 export const COLLIDERS = [
   // Front wall, either side of the doorway.
-  { minX: -3.42, maxX: -2.03, minZ: 0.44, maxZ: 0.82, maxY: FLOOR1_MAX_Y, tag: 'wall' },
-  { minX: -0.76, maxX: 3.42, minZ: 0.44, maxZ: 0.82, maxY: FLOOR1_MAX_Y, tag: 'wall' },
+  { minX: -3.42, maxX: -2.03, minZ: 0.44, maxZ: 0.82, minY: FLOOR1_MIN_Y, maxY: FLOOR1_MAX_Y, tag: 'wall' },
+  { minX: -0.76, maxX: 3.42, minZ: 0.44, maxZ: 0.82, minY: FLOOR1_MIN_Y, maxY: FLOOR1_MAX_Y, tag: 'wall' },
   // Side + back walls.
-  { minX: -3.46, maxX: -3.16, minZ: -4.78, maxZ: 0.82, maxY: FLOOR1_MAX_Y, tag: 'wall' },
-  { minX: 3.16, maxX: 3.46, minZ: -4.78, maxZ: 0.82, maxY: FLOOR1_MAX_Y, tag: 'wall' },
-  { minX: -3.46, maxX: 3.46, minZ: -4.78, maxZ: -4.42, maxY: FLOOR1_MAX_Y, tag: 'wall' },
+  { minX: -3.46, maxX: -3.16, minZ: -4.78, maxZ: 0.82, minY: FLOOR1_MIN_Y, maxY: FLOOR1_MAX_Y, tag: 'wall' },
+  { minX: 3.16, maxX: 3.46, minZ: -4.78, maxZ: 0.82, minY: FLOOR1_MIN_Y, maxY: FLOOR1_MAX_Y, tag: 'wall' },
+  { minX: -3.46, maxX: 3.46, minZ: -4.78, maxZ: -4.42, minY: FLOOR1_MIN_Y, maxY: FLOOR1_MAX_Y, tag: 'wall' },
   // The cabin door, opened inward against the left wall.
-  { minX: -2.12, maxX: -1.9, minZ: -1.55, maxZ: 0.6, maxY: FLOOR1_MAX_Y, tag: 'door' },
+  { minX: -2.12, maxX: -1.9, minZ: -1.55, maxZ: 0.6, minY: FLOOR1_MIN_Y, maxY: FLOOR1_MAX_Y, tag: 'door' },
   // Interior furniture.
-  { minX: -0.62, maxX: 1.12, minZ: -2.62, maxZ: -1.58, maxY: FLOOR1_MAX_Y, tag: 'table' },
-  { minX: -3.18, maxX: -1.53, minZ: -3.9, maxZ: -1.58, maxY: FLOOR1_MAX_Y, tag: 'bed' },
-  { minX: 1.8, maxX: 2.9, minZ: -4.15, maxZ: -2.9, maxY: FLOOR1_MAX_Y, tag: 'stove' },
-  { minX: 1.95, maxX: 2.92, minZ: -1.6, maxZ: -0.94, maxY: FLOOR1_MAX_Y, tag: 'chest' },
+  { minX: -0.62, maxX: 1.12, minZ: -2.62, maxZ: -1.58, minY: FLOOR1_MIN_Y, maxY: FLOOR1_MAX_Y, tag: 'table' },
+  { minX: -3.18, maxX: -1.53, minZ: -3.9, maxZ: -1.58, minY: FLOOR1_MIN_Y, maxY: FLOOR1_MAX_Y, tag: 'bed' },
+  { minX: 1.8, maxX: 2.9, minZ: -4.15, maxZ: -2.9, minY: FLOOR1_MIN_Y, maxY: FLOOR1_MAX_Y, tag: 'stove' },
+  { minX: 1.95, maxX: 2.92, minZ: -1.6, maxZ: -0.94, minY: FLOOR1_MIN_Y, maxY: FLOOR1_MAX_Y, tag: 'chest' },
   // Porch furniture.
-  { minX: 1.36, maxX: 2.3, minZ: 3.56, maxZ: 4.48, maxY: FLOOR1_MAX_Y, tag: 'chair' },
-  { minX: 2.98, maxX: 3.72, minZ: 3.54, maxZ: 4.3, maxY: FLOOR1_MAX_Y, tag: 'sideTable' },
-  { minX: 0.78, maxX: 1.02, minZ: 4.38, maxZ: 4.62, maxY: FLOOR1_MAX_Y, tag: 'umbrellaPole' },
-  // A crate (shifted south of the stair foot) and a rope coil on the porch.
-  { minX: -4.72, maxX: -3.96, minZ: 2.96, maxZ: 3.74, maxY: FLOOR1_MAX_Y, tag: 'crate' },
-  { minX: 4.1, maxX: 4.75, minZ: 1.4, maxZ: 2.15, maxY: FLOOR1_MAX_Y, tag: 'coil' },
+  { minX: 1.36, maxX: 2.3, minZ: 3.56, maxZ: 4.48, minY: FLOOR1_MIN_Y, maxY: FLOOR1_MAX_Y, tag: 'chair' },
+  { minX: 2.98, maxX: 3.72, minZ: 3.54, maxZ: 4.3, minY: FLOOR1_MIN_Y, maxY: FLOOR1_MAX_Y, tag: 'sideTable' },
+  { minX: 0.78, maxX: 1.02, minZ: 4.38, maxZ: 4.62, minY: FLOOR1_MIN_Y, maxY: FLOOR1_MAX_Y, tag: 'umbrellaPole' },
+  // A crate (kept north of the beach stair gate) and a rope coil on the porch.
+  { minX: -4.72, maxX: -3.96, minZ: 2.15, maxZ: 2.92, minY: FLOOR1_MIN_Y, maxY: FLOOR1_MAX_Y, tag: 'crate' },
+  { minX: 4.1, maxX: 4.75, minZ: 1.4, maxZ: 2.15, minY: FLOOR1_MIN_Y, maxY: FLOOR1_MAX_Y, tag: 'coil' },
   // Porch roof posts (west post tucked inward to keep the stair entrance wide open).
-  { minX: 4.03, maxX: 4.27, minZ: 1.54, maxZ: 1.78, maxY: FLOOR1_MAX_Y, tag: 'porchPost' },
-  { minX: -3.48, maxX: -3.24, minZ: 1.54, maxZ: 1.78, maxY: FLOOR1_MAX_Y, tag: 'porchPost' },
+  { minX: 4.03, maxX: 4.27, minZ: 1.54, maxZ: 1.78, minY: FLOOR1_MIN_Y, maxY: FLOOR1_MAX_Y, tag: 'porchPost' },
+  { minX: -3.48, maxX: -3.24, minZ: 1.54, maxZ: 1.78, minY: FLOOR1_MIN_Y, maxY: FLOOR1_MAX_Y, tag: 'porchPost' },
+  // Under-deck sandy beach chair, driftwood table & inner framing stilts.
+  { minX: -0.45, maxX: 0.45, minZ: -0.68, maxZ: 0.25, maxY: BEACH_MAX_Y, tag: 'beachChair' },
+  { minX: 0.76, maxX: 1.48, minZ: -0.10, maxZ: 0.60, maxY: BEACH_MAX_Y, tag: 'beachTable' },
+  { minX: -3.45, maxX: -2.65, minZ: 4.75, maxZ: 5.55, maxY: BEACH_MAX_Y, tag: 'beachStilt' },
+  { minX: 2.65, maxX: 3.45, minZ: 4.75, maxZ: 5.55, maxY: BEACH_MAX_Y, tag: 'beachStilt' },
   // 2nd-floor terrace furniture & chimney.
   { minX: -2.74, maxX: -1.90, minZ: -1.08, maxZ: -0.22, minY: FLOOR2_MIN_Y, tag: 'glassChair' },
   { minX: -1.68, maxX: -1.08, minZ: -0.88, maxZ: -0.28, minY: FLOOR2_MIN_Y, tag: 'glassTable' },
