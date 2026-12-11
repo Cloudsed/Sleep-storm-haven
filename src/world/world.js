@@ -131,6 +131,7 @@ export class World {
         x: BEACH_COVE.chair.x,
         z: BEACH_COVE.chair.z,
         groundY: BEACH_COVE.floorY,
+        fov: 82,
         eye: new THREE.Vector3(BEACH_COVE.seatEye.x, BEACH_COVE.seatEye.y, BEACH_COVE.seatEye.z),
         look: new THREE.Vector3(BEACH_COVE.seatLook.x, BEACH_COVE.seatLook.y, BEACH_COVE.seatLook.z),
         name: '桩下干沙木椅',
@@ -268,16 +269,24 @@ export class World {
     );
     scene.add(this.upperStairPoint);
 
-    // Under-deck sandy cove lantern + gentle underside plank wash + beach stair lantern.
-    this.coveLampPoint = new THREE.PointLight('#ffb76e', 8.5, 11.0, 1.8);
+    // Under-deck sandy cove table lantern + hanging eave lantern + alcove rock bounce + stair lights.
+    this.coveLampPoint = new THREE.PointLight('#ffba73', 9.2, 11.5, 1.75);
     this.coveLampPoint.position.set(BEACH_COVE.lamp.x, BEACH_COVE.lamp.y, BEACH_COVE.lamp.z);
     scene.add(this.coveLampPoint);
 
-    this.coveUnderDeckFill = new THREE.PointLight('#ffad60', 6.8, 11.5, 1.65);
-    this.coveUnderDeckFill.position.set(0.0, 6.05, 2.4);
+    this.coveUnderDeckFill = new THREE.PointLight('#ffb66b', 9.6, 13.5, 1.55);
+    this.coveUnderDeckFill.position.set(
+      BEACH_COVE.eaveLamp.x,
+      BEACH_COVE.eaveLamp.y - 0.08,
+      BEACH_COVE.eaveLamp.z
+    );
     scene.add(this.coveUnderDeckFill);
 
-    this.beachStairPoint = new THREE.PointLight('#ffb870', 4.6, 7.2, 2);
+    this.coveAlcoveFill = new THREE.PointLight('#ffa95e', 4.6, 9.2, 1.7);
+    this.coveAlcoveFill.position.set(-0.35, 3.35, -0.45);
+    scene.add(this.coveAlcoveFill);
+
+    this.beachStairPoint = new THREE.PointLight('#ffb870', 4.8, 7.6, 2);
     this.beachStairPoint.position.set(
       STAIRS_BEACH.midMaxX - 0.05,
       STAIRS_BEACH.midY + 1.15,
@@ -295,6 +304,8 @@ export class World {
       table: new THREE.Vector3(tableAnchor.x, tableAnchor.y + 0.15 + CABIN_LIFT, tableAnchor.z),
       interior: new THREE.Vector3(INTERIOR_LAMP.x, 5.98 + CABIN_LIFT, INTERIOR_LAMP.z),
       stove: new THREE.Vector3(STOVE_LIGHT.x, STOVE_LIGHT.y + CABIN_LIFT, STOVE_LIGHT.z),
+      cove: new THREE.Vector3(BEACH_COVE.lamp.x, BEACH_COVE.lamp.y + 0.08, BEACH_COVE.lamp.z),
+      coveEave: new THREE.Vector3(BEACH_COVE.eaveLamp.x, BEACH_COVE.eaveLamp.y, BEACH_COVE.eaveLamp.z),
     };
   }
 
@@ -404,9 +415,10 @@ export class World {
     this.upperGlassPoint.intensity = 7.4 * this.base.porch * lampScale * lampFlicker;
     this.upperTinPoint.intensity = 7.6 * this.base.porch * lampScale * (0.94 + lampFlicker * 0.06);
     this.upperStairPoint.intensity = 4.2 * this.base.porch * lampScale * lampFlicker;
-    this.coveLampPoint.intensity = 9.2 * Math.max(0.65, this.base.porch) * lampScale * lampFlicker;
-    this.coveUnderDeckFill.intensity = 7.4 * Math.max(0.65, this.base.porch) * lampScale * (0.94 + lampFlicker * 0.06);
-    this.beachStairPoint.intensity = 4.6 * Math.max(0.6, this.base.porch) * lampScale * lampFlicker;
+    this.coveLampPoint.intensity = 9.6 * Math.max(0.7, this.base.porch) * lampScale * lampFlicker;
+    this.coveUnderDeckFill.intensity = 9.8 * Math.max(0.7, this.base.porch) * lampScale * (0.94 + lampFlicker * 0.06);
+    this.coveAlcoveFill.intensity = 4.6 * Math.max(0.7, this.base.porch) * lampScale * lampFlicker;
+    this.beachStairPoint.intensity = 4.8 * Math.max(0.65, this.base.porch) * lampScale * lampFlicker;
     this.beachGatePoint.intensity = 4.2 * Math.max(0.6, this.base.porch) * lampScale * lampFlicker;
 
     // Windows: warm from inside, dirty with rain, brighter in daylight.
@@ -436,7 +448,7 @@ export class World {
     });
     this.bridge.update(dt, { time: t, wind: clamp(wind * 1.8, 0, 1.5), rain });
     this.refuge.update(dt, { time: t, wind, rain, flash });
-    this.island.update?.(dt, { time: t, day: p.windows?.day ?? 0 });
+    this.island.update?.(dt, { time: t, day: p.windows?.day ?? 0, flash, rain, lampOn: this.lampOn });
 
     return { lampOn: this.lampOn };
   }

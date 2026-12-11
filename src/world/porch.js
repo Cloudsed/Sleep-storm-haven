@@ -755,21 +755,21 @@ export function createPorch(materials, textureBundle) {
   underLight.add(stormGlow);
   group.add(underLight);
 
-  // Rope ladder vanishing over the edge into the dark, all the way to the
-  // surge below. One of the few ways down — and not a good one.
+  // Rope ladder vanishing over the east edge into the dark, all the way to the
+  // surge below (shifted to +X so the west coastal beach staircase stays clean).
   const ladder = new GeometryBag();
-  const ladderBottom = -CABIN_LIFT + 0.5;
+  const ladderBottom = -CABIN_LIFT + 0.95;
   const rungCount = Math.ceil((DECK.topY - 0.2 - ladderBottom) / 0.34);
   for (const side of [-1, 1]) {
     for (let i = 0; i <= rungCount; i++) {
       const y = DECK.topY - 0.2 - i * 0.34;
-      ladder.add('rope', cylinder(0.014, 0.014, 0.36, 5, -4.95 + side * 0.2, y - 0.17, 5.0, 0, 0, 0.03, '#8d7b5e'));
+      ladder.add('rope', cylinder(0.014, 0.014, 0.36, 5, 4.82 + side * 0.2, y - 0.17, 5.02, 0, 0, 0.03, '#8d7b5e'));
     }
-    ladder.add('rope', cylinder(0.02, 0.026, 0.4, 6, -4.95 + side * 0.2, ladderBottom - 0.1, 5.0, 0, 0, 0, '#6f5f48'));
+    ladder.add('rope', cylinder(0.02, 0.026, 0.4, 6, 4.82 + side * 0.2, ladderBottom - 0.1, 5.02, 0, 0, 0, '#6f5f48'));
   }
   for (let i = 0; i < rungCount; i++) {
     const y = DECK.topY - 0.35 - i * 0.34;
-    ladder.add('timberDark', box(0.44, 0.045, 0.065, -4.95, y, 5.0, 0, 0, -0.04, '#6e5b43', 0.03));
+    ladder.add('timberDark', box(0.44, 0.045, 0.065, 4.82, y, 5.02, 0, 0, -0.04, '#6e5b43', 0.03));
   }
   ladder.build(materials, group, { cast: true, receive: false });
 

@@ -326,23 +326,33 @@ function frame(now) {
       audio.setCave?.(caveTarget);
     }
     // Under-deck sandy cove acoustics: full under the wooden deck planks,
-    // easing naturally as you stroll out onto the open wet beach shore.
+    // easing naturally as you stroll out onto the open wet beach shore, with
+    // natural spatial balance between close sea splatter, wood planks & back rock.
     let underDeckTarget = 0;
     if (
       onBeachLevel &&
-      player.position.x > DECK.minX - 0.5 &&
-      player.position.x < DECK.maxX + 0.5 &&
+      player.position.x > DECK.minX - 1.2 &&
+      player.position.x < DECK.maxX + 0.8 &&
       player.position.z > -2.6 &&
-      player.position.z < 7.8
+      player.position.z < 8.8
     ) {
       underDeckTarget =
         player.position.z <= 5.0
           ? 1.0
-          : clamp(1.0 - (player.position.z - 5.0) / 2.8, 0.35, 1.0);
+          : clamp(1.0 - (player.position.z - 5.0) / 3.8, 0.42, 1.0);
     }
-    if (Math.abs(underDeckTarget - underDeckAudioAmt) > 0.02) {
+    const shoreT = onBeachLevel ? clamp((player.position.z - 0.5) / 5.5, 0, 1) : 0;
+    const stairT = onBeachLevel ? clamp((-2.6 - player.position.x) / 2.4, 0, 1) : 0;
+    const rockT = onBeachLevel ? clamp((2.2 - player.position.z) / 2.8, 0, 1) : 0;
+    if (Math.abs(underDeckTarget - underDeckAudioAmt) > 0.02 || (underDeckTarget > 0.05 && frameCount % 12 === 0)) {
       underDeckAudioAmt = underDeckTarget;
-      audio.setUnderDeck?.(underDeckTarget);
+      audio.setUnderDeck?.(underDeckTarget, {
+        seaWide: 1.02 + 0.12 * shoreT,
+        seaClose: 0.90 + 0.46 * shoreT,
+        woodOverhead: (0.98 - 0.30 * shoreT) + 0.30 * stairT,
+        eaveDrip: 0.85 + 0.48 * shoreT * (1 - 0.4 * Math.max(0, shoreT - 0.7)),
+        rockEcho: 0.45 + 0.75 * rockT,
+      });
     }
     const bigCanopy =
       !onUpperFloor &&
@@ -445,6 +455,13 @@ function frame(now) {
     flashTarget.updateMatrixWorld();
   }
 
+  if (camera.position.y < 5.4 && world?.lampAnchors?.coveEave) {
+    rain.setLampPosition(world.lampAnchors.coveEave);
+    rain.setSecondaryLampPosition?.(world.lampAnchors.cove);
+  } else if (world?.lampAnchors?.porch) {
+    rain.setLampPosition(world.lampAnchors.porch);
+    rain.setSecondaryLampPosition?.(world.lampAnchors.eave);
+  }
   sky.update(dt, elapsed, camera, flash);
   ocean.update(dt, camera, flash, rainAmount);
   rain.update(dt, { camera, wind, rain: rainAmount, flash });
@@ -616,7 +633,13 @@ function applyScene(def, { silent = true } = {}) {
   ocean.targetStorm = w.storm;
   rain.setPalette({ ...def.rain, rain: w.rain });
   rain.targetRain = w.rain;
-  rain.setLampPosition(world.lampAnchors.porch);
+  if (def.id === 'underdeck' && world.lampAnchors.coveEave) {
+    rain.setLampPosition(world.lampAnchors.coveEave);
+    rain.setSecondaryLampPosition?.(world.lampAnchors.cove);
+  } else {
+    rain.setLampPosition(world.lampAnchors.porch);
+    rain.setSecondaryLampPosition?.(world.lampAnchors.eave);
+  }
 
   lightning.setFrequency(w.lightningFreq);
   lightning.setAuto(w.autoLightning);
@@ -966,9 +989,10 @@ function updateCarriedStool() {
 function sitAtRefuge(spot) {
   if (player.seated) return;
   const angles = lookAngles(spot.eye, spot.look);
-  player.sitExternal(spot.eye, angles.yaw, angles.pitch, 70);
+  const seatFov = spot.fov || 70;
+  player.sitExternal(spot.eye, angles.yaw, angles.pitch, seatFov);
   currentSitSpot = spot;
-  syncFov(70);
+  syncFov(seatFov);
   const isPavilion = spot.id === 'glassSeat' || spot.id === 'tinSeat';
   const isUnderDeck = spot.id === 'underDeckSeat';
   post.setLensRain(
@@ -1263,7 +1287,10 @@ function updatePrompt(now) {
   if (carriedStool) {
     text = '<kbd>E</kbd> 放下木凳';
   } else if (player.seated) {
-    const onUpper = currentSitSpot?.id === 'glassSeat' || currentSitSpot?.id === 'tinSeat';
+    const onUpper =
+      currentSitSpot?.id === 'glassSeat' ||
+      currentSitSpot?.id === 'tinSeat' ||
+      currentSitSpot?.id === 'underDeckSeat';
     text = onUpper
       ? `<kbd>E</kbd> 起身 · <kbd>G</kbd> ${world.personalUmbrellaOpen ? '收小伞' : '撑小伞'}`
       : `<kbd>E</kbd> 起身 · <kbd>U</kbd> ${world.umbrellaOpen ? '收大伞' : '撑大伞'} · <kbd>G</kbd> ${world.personalUmbrellaOpen ? '收小伞' : '撑小伞'}`;
@@ -1296,15 +1323,16 @@ function updatePrompt(now) {
 // ---------------------------------------------------------------------------
 
 function audioPreset() {
-  return player?.seated
-    ? {
-        ...activeScene.audio,
-        inside: 0.08,
-        umbrella: Math.max(0.8, activeScene.audio.umbrella || 0),
-        roof: 0.12,
-        mast: 0.62,
-      }
-    : activeScene.audio;
+  if (player?.seated && !currentSitSpot) {
+    return {
+      ...activeScene.audio,
+      inside: 0.08,
+      umbrella: Math.max(0.8, activeScene.audio.umbrella || 0),
+      roof: 0.12,
+      mast: 0.62,
+    };
+  }
+  return activeScene.audio;
 }
 
 function initAudio() {

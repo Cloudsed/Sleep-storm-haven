@@ -21,7 +21,7 @@
 
 import * as THREE from 'three';
 import { mulberry32, randRange, clamp, damp, TAU } from '../util/math.js';
-import { DECK, HUT, UPPER_DECK, UPPER_DECK_Y, GLASS_CANOPY, TIN_CANOPY, PORCH, CABIN_LIFT } from './layout.js';
+import { DECK, HUT, UPPER_DECK, UPPER_DECK_Y, GLASS_CANOPY, TIN_CANOPY, PORCH, CABIN_LIFT, beachHeightAt } from './layout.js';
 
 // ---------------------------------------------------------------------------
 // World-space anchors (derived, never hard-coded)
@@ -538,7 +538,8 @@ const CURTAIN_VERT = /* glsl */ `
     float cardSeed = hash11(aBase.x * 3.71 + aBase.z * 9.13 + kind * 17.0);
     vec2 rel = mod(aBase.xz - uCamPos.xz + SHEET_BOX, 2.0 * SHEET_BOX) - SHEET_BOX;
     float heightSpan = kind < 0.5 ? SHEET_HEIGHT : SHEET_HEIGHT + 10.0;
-    float baseY = kind < 0.5 ? SHEET_BASE_Y : SHEET_BASE_Y - 4.5;
+    float camFloor = max(0.75, min(SHEET_BASE_Y, uCamPos.y - 1.8));
+    float baseY = kind < 0.5 ? camFloor : max(0.15, camFloor - 3.6);
     float anchorY = baseY + aBase.y * heightSpan;
     vec3 anchor = vec3(uCamPos.x + rel.x, anchorY, uCamPos.z + rel.y);
 
@@ -1352,6 +1353,21 @@ export class StormRain {
       upperCount++;
     }
 
+    // Beach drip-line puddles (just outside the wooden cabin deck overhang z ≈ 5.1..5.8)
+    // and glistening wet tidal shoreline / shallow ocean surface (z ≈ 5.6..14.5).
+    for (let i = 0; i < 150; i++) {
+      const x = randRange(rng, -5.2, 5.2);
+      const z = randRange(rng, 5.06, 5.82);
+      const y = Math.max(0.05, beachHeightAt(x, z) + 0.014);
+      sites.push({ x, y, z, size: randRange(rng, 0.022, 0.056) });
+    }
+    for (let i = 0; i < 420; i++) {
+      const x = randRange(rng, -9.2, 9.2);
+      const z = randRange(rng, 5.6, 14.6);
+      const y = Math.max(0.04, beachHeightAt(x, z) + 0.014);
+      sites.push({ x, y, z, size: randRange(rng, 0.018, 0.054) });
+    }
+
     // Harden the seeds once.
     for (const s of sites) {
       s.phase = rng();
@@ -1594,6 +1610,11 @@ export class StormRain {
   setLampPosition(pos) {
     if (!pos) return;
     this.shared.uLampPos.value.set(pos.x, pos.y, pos.z);
+  }
+
+  setSecondaryLampPosition(pos) {
+    if (!pos) return;
+    this.shared.uLampPos2.value.set(pos.x, pos.y, pos.z);
   }
 
   setPointScale(scale) {

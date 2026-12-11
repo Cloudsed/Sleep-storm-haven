@@ -60,17 +60,51 @@ export const STAIRS_UP = {
 // Sandy beach cove directly beneath the stilt cabin & walkable coastal stairs
 // descending from the south-west deck gate down to the dry sheltered sand.
 export const BEACH_COVE = {
-  floorY: 1.62,
-  chair: { x: 0.0, z: -0.22, rotation: 0 },
-  sideTable: { x: 1.12, z: 0.24 },
-  lamp: { x: 1.12, y: 2.26, z: 0.24 },
-  seatEye: { x: 0.0, y: 2.82, z: -0.32 },
-  seatLook: { x: 0.0, y: 3.72, z: 14.0 },
+  floorY: 1.56,
+  chair: { x: -0.16, z: -0.34, rotation: 0.04 },
+  sideTable: { x: 0.88, z: 0.62 },
+  lamp: { x: 0.94, y: 2.20, z: 0.56 },
+  eaveLamp: { x: 1.85, y: 6.52, z: 3.48 },
+  seatEye: { x: -0.22, y: 2.74, z: -0.46 },
+  seatLook: { x: 0.14, y: 3.06, z: 12.0 },
   dryMinX: -4.95,
   dryMaxX: 4.95,
   dryMinZ: -2.0,
   dryMaxZ: 4.9,
 };
+
+/**
+ * Shared smooth coastal sandy-beach heightfield beneath the stilt cabin.
+ * Flat dry-sand floor under the chair/stairs (y = 1.56 m), sloping smoothly
+ * with strictly visible concave beach sightlines through the deck drip-line
+ * (z ≈ 5.1, y ≈ 0.91 m) and wet tidal sand (z ≈ 7.2, y ≈ 0.47 m) into the
+ * lapping ocean waterline at z ≈ 9.4 m (y = 0).
+ */
+export function beachHeightAt(x, z) {
+  const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+  // Keep a level dry-sand landing pad at the foot of the west beach stairs (x ≈ -5.0, z ≤ 4.1)
+  const stairPad =
+    clamp01((-3.7 - x) / 1.05) *
+    clamp01((4.45 - z) / 0.85) *
+    clamp01((z + 0.6) / 0.8);
+  const zSlopeStart = 1.35 + 2.75 * stairPad;
+  const dz = Math.max(0, z - zSlopeStart);
+  const u = dz / 8.05;
+  let y = 1.56 - 1.56 * ((Math.sqrt(u * u + 0.01) - 0.1) / 0.905);
+  if (u > 1) {
+    y -= (u - 1) * (u - 1) * 0.65;
+  }
+  const dxSide = Math.max(0, Math.abs(x) - (x < 0 ? 5.35 : 4.85));
+  if (dxSide > 0) {
+    const tx = clamp01(dxSide / 5.0);
+    y -= tx * tx * 3.1;
+  }
+  const dzBack = Math.max(0, -1.85 - z);
+  if (dzBack > 0) {
+    y += clamp01(dzBack / 3.4) * 0.42 - Math.max(0, dzBack - 2.9) * 0.85;
+  }
+  return y;
+}
 
 export const STAIRS_BEACH = {
   gateMinZ: 3.65,
@@ -194,11 +228,10 @@ export const WALK_AREAS = [
     tag: 'beachStairLower',
   },
   // Dry sheltered sandy cove directly underneath the stilt cabin + wet beach slope to waterline.
-  { minX: -4.85, maxX: 4.35, minZ: -1.15, maxZ: 5.15, groundY: BEACH_COVE.floorY, tag: 'beachDrySand' },
   {
-    minX: -4.25, maxX: 4.25, minZ: 5.05, maxZ: 7.45,
-    ground: (x, z) => lerpY(BEACH_COVE.floorY, 0.72, (z - 5.15) / 2.3),
-    tag: 'beachWetShore',
+    minX: -5.15, maxX: 4.35, minZ: -1.15, maxZ: 8.45,
+    ground: (x, z) => Math.max(0.14, beachHeightAt(x, z)),
+    tag: 'beachDrySand',
   },
   // Exterior wooden staircase along the west side of the cabin up to the 2nd-floor terrace.
   {
@@ -318,8 +351,8 @@ export const COLLIDERS = [
   { minX: 4.03, maxX: 4.27, minZ: 1.54, maxZ: 1.78, minY: FLOOR1_MIN_Y, maxY: FLOOR1_MAX_Y, tag: 'porchPost' },
   { minX: -3.48, maxX: -3.24, minZ: 1.54, maxZ: 1.78, minY: FLOOR1_MIN_Y, maxY: FLOOR1_MAX_Y, tag: 'porchPost' },
   // Under-deck sandy beach chair, driftwood table & inner framing stilts.
-  { minX: -0.45, maxX: 0.45, minZ: -0.68, maxZ: 0.25, maxY: BEACH_MAX_Y, tag: 'beachChair' },
-  { minX: 0.76, maxX: 1.48, minZ: -0.10, maxZ: 0.60, maxY: BEACH_MAX_Y, tag: 'beachTable' },
+  { minX: -0.62, maxX: 0.32, minZ: -0.80, maxZ: 0.18, maxY: BEACH_MAX_Y, tag: 'beachChair' },
+  { minX: 0.52, maxX: 1.28, minZ: 0.26, maxZ: 0.98, maxY: BEACH_MAX_Y, tag: 'beachTable' },
   { minX: -3.45, maxX: -2.65, minZ: 4.75, maxZ: 5.55, maxY: BEACH_MAX_Y, tag: 'beachStilt' },
   { minX: 2.65, maxX: 3.45, minZ: 4.75, maxZ: 5.55, maxY: BEACH_MAX_Y, tag: 'beachStilt' },
   // 2nd-floor terrace furniture & chimney.

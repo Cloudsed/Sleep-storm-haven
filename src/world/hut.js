@@ -228,10 +228,9 @@ function buildStilts(bag) {
     }
   }
 
-  // Overhead horizontal header ties high beneath the deck (world y = 6.55)
-  // keeping the entire front sea view clean & bar-free while lower side ties
-  // brace the outer flanks at world y = 5.45.
-  for (const z of [4.75, 0.5, -4.35]) {
+  // Overhead horizontal header ties kept at mid & back bays (z = 0.5, -4.35)
+  // so the front sea view has ZERO dark horizontal bar cutting across the sky!
+  for (const z of [0.5, -4.35]) {
     bag.add('timber', box(9.7, 0.13, 0.13, 0, 6.55 - CABIN_LIFT, z, 0, 0, 0.006, '#6d5b45', 0.03));
   }
   for (const localY of [5.45 - CABIN_LIFT, 6.55 - CABIN_LIFT]) {
@@ -239,15 +238,25 @@ function buildStilts(bag) {
       bag.add('timber', box(0.12, 0.12, 9.5, x, localY, 0.2, 0, 0, 0, '#6a5842', 0.03));
     }
   }
-  // Short angled corner knee-braces right beneath the deck fascia at the front inner posts.
+  // Angled timber knee-braces framing the warm wooden deck ceiling overhead.
   for (const sx of [-1, 1]) {
     bag.add(
       'timberDark',
       strut(
-        new THREE.Vector3(sx * 2.95, 6.25 - CABIN_LIFT, 4.75),
-        new THREE.Vector3(sx * 2.15, DECK.topY - 0.52, 4.75),
-        0.075,
-        '#725f49',
+        new THREE.Vector3(sx * 2.95, 6.45 - CABIN_LIFT, 4.75),
+        new THREE.Vector3(sx * 2.12, DECK.topY - 0.48, 4.75),
+        0.078,
+        '#7b6750',
+        6
+      )
+    );
+    bag.add(
+      'timberDark',
+      strut(
+        new THREE.Vector3(sx * 2.95, 6.48 - CABIN_LIFT, 4.75),
+        new THREE.Vector3(sx * 2.95, DECK.topY - 0.48, 3.88),
+        0.072,
+        '#76624b',
         6
       )
     );
@@ -1512,31 +1521,118 @@ function buildBeachStairsAndCove(bag, materials, group, textureBundle) {
   }
   chBag.build(materials, chairGroup, { cast: true, receive: true });
 
-  // Soft dry plaid cushion & folded throw on the beach chair
+  // Soft dry plaid cushion & draped wool throw blanket on the beach chair
   const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.07, 0.52), materials.blanket);
   cushion.position.set(0, 0.50, 0.02);
   cushion.rotation.x = -0.07;
   cushion.castShadow = true;
   cushion.receiveShadow = true;
   chairGroup.add(cushion);
+
+  const throwBlanket = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.085, 0.48), materials.blanket);
+  throwBlanket.position.set(-0.34, 0.72, 0.03);
+  throwBlanket.rotation.set(-0.04, 0.02, 0.18);
+  throwBlanket.castShadow = true;
+  chairGroup.add(throwBlanket);
   group.add(chairGroup);
 
-  // --- 6. Weathered driftwood side table + warm storm lantern + clay mug ---
+  // --- 6. Handcrafted driftwood slat table + lantern + steaming mug + coastal props ---
   const tx = BEACH_COVE.sideTable.x;
   const tz = BEACH_COVE.sideTable.z;
-  bag.add('timberDark', box(0.56, 0.46, 0.48, tx, yBot + 0.23, tz, 0, -0.22, 0, '#78624c', 0.06));
-  bag.add('timber', box(0.62, 0.055, 0.54, tx, yBot + 0.48, tz, 0, -0.22, 0, '#a68d70', 0.05));
-  // Small ceramic tea mug resting beside the lantern
-  bag.add('ceramic', cylinder(0.042, 0.038, 0.095, 10, tx - 0.15, yBot + 0.555, tz + 0.12, 0, 0, 0, '#8d8b80', 0.04));
-  // Coiled dry mooring rope resting on the sand near the chair
-  for (let k = 0; k < 3; k++) {
-    addTorus(bag, 'rope', 0.22 - k * 0.025, 0.028, -1.25, yBot + 0.03 + k * 0.042, 0.45, Math.PI / 2, 0, 0, '#887559');
+  const tRot = -0.24;
+  const cosT = Math.cos(tRot);
+  const sinT = Math.sin(tRot);
+  const tLocal = (lx, lz) => [tx + lx * cosT - lz * sinT, tz + lx * sinT + lz * cosT];
+
+  // Four weathered driftwood legs + lower stretcher shelf
+  for (const sx of [-0.22, 0.22]) {
+    for (const sz of [-0.19, 0.19]) {
+      const [wx, wz] = tLocal(sx, sz);
+      bag.add('timberDark', cylinder(0.032, 0.038, 0.46, 7, wx, yBot + 0.23, wz, sz * 0.08, 0, -sx * 0.08, '#7a634b', 0.06));
+    }
+  }
+  bag.add('timberDark', box(0.48, 0.036, 0.38, tx, yBot + 0.18, tz, 0, tRot, 0, '#816a51', 0.05));
+  // Open weathered rain journal resting on the lower driftwood shelf
+  bag.add('paper', box(0.24, 0.024, 0.18, tx - 0.03, yBot + 0.21, tz + 0.02, 0, tRot + 0.18, 0, '#d6c6a5', 0.03));
+  // Three weathered driftwood top planks with natural gaps
+  for (let p = -1; p <= 1; p++) {
+    const [px, pz] = tLocal(0, p * 0.175);
+    bag.add('timber', box(0.64, 0.048, 0.16, px, yBot + 0.475 + (p === 0 ? 0.003 : 0), pz, 0, tRot + p * 0.012, 0, '#b39878', 0.06));
   }
 
-  // Warm brass storm lantern on the driftwood table (hero lighting for dry sand & underside beams)
-  const coveLantern = buildLantern(materials, 0.88, textureBundle.softGlowMap);
-  coveLantern.position.set(tx + 0.06, yBot + 0.64, tz - 0.04);
+  // Ceramic tea mug with handle & live rising warm steam
+  const [mx, mz] = tLocal(-0.18, 0.14);
+  bag.add('ceramic', cylinder(0.044, 0.039, 0.098, 12, mx, yBot + 0.55, mz, 0, 0, 0, '#9d988a', 0.04));
+  addTorus(bag, 'ceramic', 0.028, 0.007, mx - 0.044, yBot + 0.55, mz, 0, 0.4, 0, '#938e80');
+  const coveMugSteam = new Steam(new THREE.Vector3(mx, yBot + 0.62, mz), 14, {
+    color: '#cfc4b4',
+    scale: 0.75,
+  });
+  group.add(coveMugSteam.object);
+
+  // Coiled dry mooring rope + woven wicker creel basket + driftwood footrest plank
+  for (let k = 0; k < 4; k++) {
+    addTorus(bag, 'rope', 0.23 - k * 0.026, 0.028, -1.18, yBot + 0.028 + k * 0.042, 0.62, Math.PI / 2, 0, 0, '#917d5f');
+  }
+  // Woven wicker fisherman's creel basket beside the rope coil
+  const bx = -1.68;
+  const bz = 1.05;
+  bag.add('timber', cylinder(0.21, 0.17, 0.28, 12, bx, yBot + 0.14, bz, 0.04, 0.3, -0.05, '#9d825f', 0.07));
+  bag.add('rope', cylinder(0.22, 0.22, 0.035, 12, bx, yBot + 0.28, bz, 0.04, 0.3, -0.05, '#7e684b', 0.04));
+  // Netted antique sea-green glass fishing float resting in the sand beside the creel
+  const floatGlassMat = new THREE.MeshPhysicalMaterial({
+    color: '#1e4d48',
+    roughness: 0.14,
+    metalness: 0.05,
+    transparent: true,
+    opacity: 0.78,
+    envMapIntensity: 1.3,
+  });
+  const glassFloat = new THREE.Mesh(
+    new THREE.SphereGeometry(0.115, 14, 12),
+    floatGlassMat
+  );
+  glassFloat.position.set(-1.38, yBot + 0.11, 1.24);
+  group.add(glassFloat);
+  addTorus(bag, 'rope', 0.118, 0.012, -1.38, yBot + 0.11, 1.24, 0.4, 0.2, 0, '#857154');
+  addTorus(bag, 'rope', 0.118, 0.012, -1.38, yBot + 0.11, 1.24, 1.9, 0.5, 0, '#857154');
+
+  // Weathered driftwood stepping/footrest plank on dry sand toward the water
+  bag.add('deck', box(0.92, 0.045, 0.26, -0.14, yBot + 0.018, 1.15, 0, -0.09, 0, '#b5a489', 0.08));
+
+  // Warm brass storm lantern on the driftwood table (hero lighting for dry sand)
+  const [lx, lz] = tLocal(0.08, -0.04);
+  const coveLantern = buildLantern(materials, 0.90, textureBundle.softGlowMap);
+  coveLantern.position.set(lx, yBot + 0.64, lz);
   group.add(coveLantern);
+
+  // Overhead hanging brass eave lantern suspended from a wooden deck joist:
+  // casts warm golden light across the real 3D wooden planks overhead AND
+  // rakes warm amber rim-light directly through the falling rain curtain!
+  const eaveLampLocalY = BEACH_COVE.eaveLamp.y - CABIN_LIFT;
+  const eaveChainLen = (DECK.topY - 0.32) - (eaveLampLocalY + 0.26);
+  if (eaveChainLen > 0.05) {
+    bag.add(
+      'iron',
+      cylinder(
+        0.012,
+        0.012,
+        eaveChainLen,
+        6,
+        BEACH_COVE.eaveLamp.x,
+        eaveLampLocalY + 0.26 + eaveChainLen / 2,
+        BEACH_COVE.eaveLamp.z,
+        0,
+        0,
+        0,
+        '#3a352e',
+        0.02
+      )
+    );
+  }
+  const coveEaveLantern = buildLantern(materials, 0.82, textureBundle.softGlowMap);
+  coveEaveLantern.position.set(BEACH_COVE.eaveLamp.x, eaveLampLocalY, BEACH_COVE.eaveLamp.z);
+  group.add(coveEaveLantern);
 
   // Wayfinding stair lantern on the beach-stair mid-landing post + deck gate post
   const beachStairLantern = buildLantern(materials, 0.72, textureBundle.softGlowMap);
@@ -1547,18 +1643,28 @@ function buildBeachStairsAndCove(bag, materials, group, textureBundle) {
   beachGateLantern.position.set(DECK.minX + 0.08, yTop + 1.26, STAIRS_BEACH.gateMinZ);
   group.add(beachGateLantern);
 
-  // Rain drips falling off the front edge of the wooden cabin deck down toward the wet sand!
+  // Dense eave rain drips falling off the front wooden cabin deck onto the wet sand puddles!
   const deckEaveDrops = [];
   const eaveRng = mulberry32(819);
-  for (let i = 0; i < 42; i++) {
-    const dx = -4.9 + (i / 41) * 9.8 + randRange(eaveRng, -0.1, 0.1);
-    const dz = DECK.maxZ + 0.08 + randRange(eaveRng, -0.05, 0.08);
-    deckEaveDrops.push(new THREE.Vector3(dx, DECK.topY - 0.36, dz));
+  for (let i = 0; i < 64; i++) {
+    const dx = -5.1 + (i / 63) * 10.2 + randRange(eaveRng, -0.08, 0.08);
+    const dz = DECK.maxZ + 0.08 + randRange(eaveRng, -0.04, 0.09);
+    deckEaveDrops.push(new THREE.Vector3(dx, DECK.topY - 0.34, dz));
   }
-  const underDeckDrips = new DripCurtain(deckEaveDrops, DECK.topY - 0.36 - yBot, { color: '#bfd2dc', rate: 0.72 });
+  const underDeckDrips = new DripCurtain(deckEaveDrops, DECK.topY - 0.34 - (yBot - 0.68), {
+    color: '#cce0ea',
+    rate: 0.92,
+  });
   group.add(underDeckDrips.object);
 
-  return { coveLantern, beachStairLantern, beachGateLantern, underDeckDrips };
+  return {
+    coveLantern,
+    coveEaveLantern,
+    coveMugSteam,
+    beachStairLantern,
+    beachGateLantern,
+    underDeckDrips,
+  };
 }
 
 export function createHut(materials, textureBundle) {
@@ -1796,12 +1902,17 @@ export function createHut(materials, textureBundle) {
       roofInfo.tinLantern,
       roofInfo.stairLantern,
       beachInfo.coveLantern,
+      beachInfo.coveEaveLantern,
       beachInfo.beachStairLantern,
       beachInfo.beachGateLantern,
     ].entries()) {
       if (!ln) continue;
       ln.userData.flame.scale.setScalar(0.76 + Math.sin(time * (7.4 + idx) + idx * 1.7) * 0.14);
-      ln.userData.halo.material.opacity = 0.16 * lampLevel;
+      ln.userData.halo.material.opacity = 0.18 * lampLevel;
+    }
+    if (beachInfo.coveEaveLantern) {
+      beachInfo.coveEaveLantern.rotation.z = Math.sin(time * 1.15 + 0.4) * 0.04 * wind;
+      beachInfo.coveEaveLantern.rotation.x = Math.cos(time * 0.85 + 1.1) * 0.03 * wind;
     }
     fire.scale.set(1.4 + Math.sin(time * 11.2) * 0.18, 0.85 + Math.sin(time * 13.7) * 0.15, 0.5);
     fireHalo.material.opacity = (0.25 + Math.sin(time * 10.3) * 0.05) * stoveLevel;
@@ -1809,9 +1920,10 @@ export function createHut(materials, textureBundle) {
 
     kettleSteam.update(dt);
     chimneySmoke.update(dt);
+    beachInfo.coveMugSteam?.update(dt);
     leakDrips.update(dt, 1.15 + Math.min(0.35, lampLevel * 0.15));
     roofInfo.upperDrips?.update(dt, (0.6 + wind * 0.45) * rain);
-    beachInfo.underDeckDrips?.update(dt, (0.7 + wind * 0.45) * rain);
+    beachInfo.underDeckDrips?.update(dt, (0.85 + wind * 0.5) * rain);
     weatherVane.rotation.y = Math.sin(time * 0.11) * 1.2 + Math.sin(time * 0.37) * 0.18;
     windows.uniforms.uTime.value += dt;
     windows.uniforms.uFlash.value = 0; // set by the world each frame
