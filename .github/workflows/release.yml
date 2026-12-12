@@ -20,15 +20,10 @@ jobs:
         with:
           node-version: 20
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 9
-
       - name: Install dependencies & build single-file offline HTML
         run: |
-          pnpm install
-          pnpm build:single
+          npm install --no-package-lock --no-audit --no-fund
+          npm run build:single
 
       - name: Package offline ZIP bundle
         run: |
