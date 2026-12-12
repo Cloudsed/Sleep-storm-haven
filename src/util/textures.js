@@ -2472,6 +2472,55 @@ function yieldFrame() {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+function paintSand(seed = 617) {
+  const size = 512;
+  const [color, cCtx] = makeCanvas(size);
+  const [bump, bCtx] = makeCanvas(size);
+  const [rough, rCtx] = makeCanvas(size);
+  const cImg = cCtx.createImageData(size, size);
+  const bImg = bCtx.createImageData(size, size);
+  const rImg = rCtx.createImageData(size, size);
+  const rng = mulberry32(seed);
+  const macroField = noiseField(size, 6, 4, seed, 0.54);
+  const fineField = noiseField(size, 22, 3, seed + 29, 0.56);
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const v = y / size;
+      const pIdx = y * size + x;
+      const ripple = Math.sin(v * Math.PI * 16 + Math.sin(u * Math.PI * 4 + seed) * 1.4) * 0.5 + 0.5;
+      const macro = macroField[pIdx] * 0.65 + fineField[pIdx] * 0.35;
+      const grain = rng();
+      const speck = grain > 0.965 ? -0.18 : grain < 0.03 ? 0.14 : (grain - 0.5) * 0.11;
+      const h = clamp(0.45 + (ripple - 0.5) * 0.24 + (macro - 0.5) * 0.28 + speck, 0, 1);
+
+      const idx = pIdx * 4;
+      const tone = 0.84 + (h - 0.5) * 0.34;
+      cImg.data[idx] = clamp(Math.round(218 * tone), 0, 255);
+      cImg.data[idx + 1] = clamp(Math.round(199 * tone), 0, 255);
+      cImg.data[idx + 2] = clamp(Math.round(166 * tone), 0, 255);
+      cImg.data[idx + 3] = 255;
+
+      const bv = clamp(Math.round(h * 255), 0, 255);
+      bImg.data[idx] = bv;
+      bImg.data[idx + 1] = bv;
+      bImg.data[idx + 2] = bv;
+      bImg.data[idx + 3] = 255;
+
+      const rv = clamp(Math.round((0.86 + (0.5 - ripple) * 0.08 + (grain - 0.5) * 0.06) * 255), 140, 255);
+      rImg.data[idx] = rv;
+      rImg.data[idx + 1] = rv;
+      rImg.data[idx + 2] = rv;
+      rImg.data[idx + 3] = 255;
+    }
+  }
+  cCtx.putImageData(cImg, 0, 0);
+  bCtx.putImageData(bImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+  return { color, bump, rough };
+}
+
 export async function preloadTextures(onProgress = null) {
   if (cache.has('bundle')) {
     onProgress?.(1);
@@ -2520,6 +2569,7 @@ export async function preloadTextures(onProgress = null) {
   const rock = paintRock(77);
   const rockLichenCanvas = paintRockLichen();
   const rockMacroCanvas = paintRockMacro();
+  const sand = paintSand(617);
   await step(4);
 
   const moss = paintMoss(301);
@@ -2558,6 +2608,9 @@ export async function preloadTextures(onProgress = null) {
     rockRough: canvasTexture(rock.rough, { srgb: false, repeat: [1, 1] }),
     rockLichen: canvasTexture(rockLichenCanvas, { repeat: [1, 1] }),
     rockMacro: canvasTexture(rockMacroCanvas, { srgb: false, repeat: [1, 1] }),
+    sandMap: canvasTexture(sand.color, { repeat: [1, 1] }),
+    sandBump: canvasTexture(sand.bump, { srgb: false, repeat: [1, 1] }),
+    sandRough: canvasTexture(sand.rough, { srgb: false, repeat: [1, 1] }),
     mossMap: canvasTexture(moss.color, { repeat: [1, 1] }),
     mossBump: canvasTexture(moss.bump, { srgb: false, repeat: [1, 1] }),
     barkMap: canvasTexture(bark.color, { repeat: [1, 1] }),
@@ -2632,57 +2685,6 @@ export function getTextures() {
   const paperMap = canvasTexture(paper.color, { repeat: [1, 1] });
   const paperBump = canvasTexture(paper.bump, { srgb: false, repeat: [1, 1] });
   const paperRough = canvasTexture(paper.rough, { srgb: false, repeat: [1, 1] });
-
-function paintSand(seed = 617) {
-  const size = 512;
-  const [color, cCtx] = makeCanvas(size);
-  const [bump, bCtx] = makeCanvas(size);
-  const [rough, rCtx] = makeCanvas(size);
-  const cImg = cCtx.createImageData(size, size);
-  const bImg = bCtx.createImageData(size, size);
-  const rImg = rCtx.createImageData(size, size);
-  const rng = mulberry32(seed);
-  const macroField = noiseField(size, 6, 4, seed, 0.54);
-  const fineField = noiseField(size, 22, 3, seed + 29, 0.56);
-
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const u = x / size;
-      const v = y / size;
-      const pIdx = y * size + x;
-      // Seamless coastal wind/tide sand ripples + fine mineral grain
-      const ripple = Math.sin(v * Math.PI * 16 + Math.sin(u * Math.PI * 4 + seed) * 1.4) * 0.5 + 0.5;
-      const macro = macroField[pIdx] * 0.65 + fineField[pIdx] * 0.35;
-      const grain = rng();
-      const speck = grain > 0.965 ? -0.18 : grain < 0.03 ? 0.14 : (grain - 0.5) * 0.11;
-      const h = clamp(0.45 + (ripple - 0.5) * 0.24 + (macro - 0.5) * 0.28 + speck, 0, 1);
-
-      // Warm pale dry coastal sand base (modulated by vertex dry/wet color on beach mesh)
-      const idx = pIdx * 4;
-      const tone = 0.84 + (h - 0.5) * 0.34;
-      cImg.data[idx] = clamp(Math.round(218 * tone), 0, 255);
-      cImg.data[idx + 1] = clamp(Math.round(199 * tone), 0, 255);
-      cImg.data[idx + 2] = clamp(Math.round(166 * tone), 0, 255);
-      cImg.data[idx + 3] = 255;
-
-      const bv = clamp(Math.round(h * 255), 0, 255);
-      bImg.data[idx] = bv;
-      bImg.data[idx + 1] = bv;
-      bImg.data[idx + 2] = bv;
-      bImg.data[idx + 3] = 255;
-
-      const rv = clamp(Math.round((0.86 + (0.5 - ripple) * 0.08 + (grain - 0.5) * 0.06) * 255), 140, 255);
-      rImg.data[idx] = rv;
-      rImg.data[idx + 1] = rv;
-      rImg.data[idx + 2] = rv;
-      rImg.data[idx + 3] = 255;
-    }
-  }
-  cCtx.putImageData(cImg, 0, 0);
-  bCtx.putImageData(bImg, 0, 0);
-  rCtx.putImageData(rImg, 0, 0);
-  return { color, bump, rough };
-}
 
   const rock = paintRock(77);
   const rockMap = canvasTexture(rock.color, { repeat: [1, 1] });
