@@ -17,15 +17,19 @@ Step onto a weathered wooden stilt cabin over a dark ocean, walk across a swayin
 | :---: | :---: |
 | ![Upper Terrace](./preview/03-terrace.png) | ![Hearth](./preview/02-hearth.png) |
 
-| Banana-Leaf Shelter & Rope Bridge | After the Rain & Sleep Mixer (`P`) |
+| Banana-Leaf Shelter & Rope Bridge | Tidal Shelter (Under-Deck Sandy Cove) |
 | :---: | :---: |
-| ![The Refuge](./preview/04-refuge.png) | ![Dawn & Mixer](./preview/07-mixer.png) |
+| ![The Refuge](./preview/04-refuge.png) | ![Tidal Shelter](./preview/08-underdeck.png) |
+
+| Porch Umbrella | After the Rain & Sleep Mixer (`P`) |
+| :---: | :---: |
+| ![Umbrella](./preview/05-umbrella.png) | ![Dawn & Mixer](./preview/07-mixer.png) |
 
 ---
 
 ## Highlights
 
-- **7 Interactive Weather & Location Scenes** (`1`–`7`):
+- **8 Interactive Weather & Location Scenes** (`1`–`8`):
   1. **Arrival (`夜雨孤岛`)** — Weathered stilt cabin, warm porch lantern, stormy waves & distant pulsing coastal lighthouse.
   2. **Hearth (`炉火之内`)** — Crackling wood stove, rain-streaked glass windows (press `E` to push them open and let the storm in).
   3. **Under the Umbrella (`伞下听潮`)** — Seated beneath the big porch umbrella watching Gerstner swells and foam-washed skerries.
@@ -33,8 +37,10 @@ Step onto a weathered wooden stilt cabin over a dark ocean, walk across a swayin
   5. **After the Rain (`雨霁`)** — Clearing sunrise skies, layered misty coastal mountain ridges, and silky sunlit water.
   6. **The Refuge (`岩下叶棚`)** — Cross the swaying rope bridge to a 3-tier sea-cliff refuge with banana-leaf thatch, movable stools, wind chimes, and a dry candlelit cave.
   7. **Upper Terrace (`二楼听雨台`)** — Climb the exterior wooden staircase to an open second-floor deck featuring both a **Glass Skylight Pavilion** and a **Corrugated Tin Roof Pavilion**.
+  8. **Tidal Shelter (`桩下沙湾`)** — Descend the coastal wooden staircase from the west deck gate down to a dry sandy beach beneath the stilt cabin, backed by protective basalt rocks and overlooking open rain-lashed sea waves.
 - **Spatial Material-Aware Rain Acoustics**:
-  - Distinct acoustics for cabin roof, glass skylight, corrugated tin, banana leaves, porch umbrella, handheld umbrella (`G`, gated by real 3D rain occlusion so it stays silent under roofs/indoors), and sea cave drips.
+  - **Under-Deck Tidal Cove Mix**: Open-ocean & shallow shoreline water-splatter rain (lead) + overhead wooden deck planks + 4-tap diffused coastal basalt rock echo.
+  - Distinct pure-broadband acoustics for cabin roof, glass skylight, corrugated tin, banana leaves, porch umbrella, handheld umbrella (`G`, gated by real 3D rain occlusion so it stays silent under roofs/indoors), and sea cave drips.
 - **Built for Sleep & Low-Power Background Listening**:
   - **Soundscape & Sleep Drawer (`P`)**: 6 curated sleep presets + 7 independent stems (Rain, Surface Impacts, Warmth/Tone, Sea & Wind, Hearth Fire, Distant Thunder, Spatial Reverb).
   - **Auto-Fade Sleep Timer**: 15 / 30 / 45 / 60 / 90 minutes with a gentle 60-second audio + visual fade-out.
@@ -63,7 +69,7 @@ pnpm build:single   # Single-file offline bundle -> dist-single/index.html
 
 | Key | Action |
 | --- | --- |
-| `W A S D` | Walk across the porch, stairs, upper terrace, rope bridge, cliffs & cave |
+| `W A S D` | Walk across the porch, coastal beach stairs, sandy cove, upper terrace, rope bridge, cliffs & cave |
 | `Mouse / Drag` | Look around (`Esc` releases pointer lock) |
 | `Space` / `C` | Jump / Crouch |
 | `E` | Sit / Stand, open/close windows, carry stools, toggle lantern, chime, collect shells |
@@ -73,7 +79,7 @@ pnpm build:single   # Single-file offline bundle -> dist-single/index.html
 | `N` | Toggle Night Dim Mode |
 | `F` / `Shift+F` | Toggle Flashlight / Fullscreen |
 | `L` | Toggle cabin oil lamp |
-| `1` – `7` | Switch between the 7 scenes |
+| `1` – `8` | Switch between the 8 scenes |
 | `H` | Hide / show HUD |
 | `M` | Mute / unmute audio |
 | `Hold Alt` | Temporarily show cursor to click UI |

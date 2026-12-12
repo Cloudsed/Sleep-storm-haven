@@ -1,0 +1,61 @@
+name: Build & Publish Offline Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies & build single-file offline HTML
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:single
+
+      - name: Package offline ZIP bundle
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          mkdir -p bundle
+          cp dist-single/index.html StormHaven.html
+          cp StormHaven.html bundle/StormHaven.html
+          cp README.md README_EN.md LICENSE bundle/
+          printf '@echo off\r\nstart "" "%%~dp0StormHaven.html"\r\n' > "bundle/启动孤屿雨夜.bat"
+          (cd bundle && zip -9 "../StormHaven-Offline-${TAG}.zip" StormHaven.html "启动孤屿雨夜.bat" README.md README_EN.md LICENSE)
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "孤屿·雨夜 Storm Haven ${{ github.ref_name }} — 单文件离线版"
+          generate_release_notes: true
+          body: |
+            ### 🌧️ 孤屿 · 雨夜（Storm Haven）${{ github.ref_name }} 单文件离线版
+            无需安装、无需联网，下载下方 **`StormHaven-Offline-${{ github.ref_name }}.zip`** 解压后双击 **`StormHaven.html`**（或直接下载单个 `StormHaven.html`）用 Chrome / Edge 浏览器即可推门听雨！
+
+            #### ✨ 本版重点更新
+            - **新增第八章「桩下沙湾 · Tidal Shelter」（按键 `8` 或从一楼西侧门走下海边木梯）**：
+              - 可沿西侧双段海边木梯一直走到水平线沙滩，屋底铺开干燥暖金沙湾、浮木矮桌、黄铜风灯与热茶木椅，背靠环抱玄武岩礁石，正前方直面广角暴雨海面、湿沙积水洼与 570+ 实时海面/滩涂雨滴涟漪。
+              - **专属三层空间雨声**：海面与近岸浅海水洼落雨声（主）+ 头顶暖木板挡雨敲击声（次）+ 背靠小岩石四抽头立体声漫反射回声。
+            - **全场景助眠音质纯净度升级**：
+              - 彻底消除木屋顶、芭蕉叶棚与深海岩洞中的低频正弦空洞音染，全部重构为真实宽频物理雨滴质感；优化跨海绳桥随身小伞风浪比例，长时助眠更自然柔和。
+          files: |
+            StormHaven-Offline-${{ github.ref_name }}.zip
+            StormHaven.html
