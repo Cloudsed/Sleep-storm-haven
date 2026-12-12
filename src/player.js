@@ -265,6 +265,10 @@ export class Player {
     this.wind = wind;
   }
 
+  setRaftLift(dy = 0) {
+    this.raftLift = Number.isFinite(dy) ? dy : 0;
+  }
+
   #collides(x, z) {
     const r = this.radius;
     const feet = this.groundY + Math.max(0, this.jumpOffset);
@@ -397,7 +401,7 @@ export class Player {
 
     this.camera.position.set(
       this.position.x + idleX + shakeX,
-      this.eyeY + idleY + shakeY + this.bridgeLift * this.bridgeAmount + this.jumpOffset - crouchDrop,
+      this.eyeY + idleY + shakeY + this.bridgeLift * this.bridgeAmount + (this.raftLift || 0) + this.jumpOffset - crouchDrop,
       this.position.z + shakeZ
     );
     this.camera.rotation.set(

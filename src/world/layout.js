@@ -204,43 +204,46 @@ export const STAIRS_REFUGE_COVE = {
 export const REFUGE_RAFT_COVE = {
   floorY: 1.24,
   shoreLamp: { x: 15.95, y: 1.88, z: 9.75 },
-  mooringRock: { x: 14.95, y: 0.52, z: 9.35 },
+  mooringRock: { x: 14.95, y: 0.56, z: 9.35 },
   raft: {
-    x: 12.65,
-    baseY: 0.24,
-    deckY: 0.42,
-    z: 10.45,
-    minX: 11.38,
-    maxX: 13.92,
-    minZ: 8.78,
-    maxZ: 12.12,
-    eaveY: 2.66,
-    ridgeY: 3.04,
-    lamp: { x: 12.58, y: 2.18, z: 10.82 },
+    x: 11.95,
+    baseY: 0.34,
+    deckOffset: 0.50,
+    deckY: 0.84,
+    z: 10.85,
+    minX: 10.32,
+    maxX: 13.58,
+    minZ: 8.62,
+    maxZ: 13.08,
+    canopyMinZ: 9.85,
+    canopyMaxZ: 12.60,
+    eaveY: 1.86,
+    ridgeY: 2.50,
+    lamp: { x: 12.00, y: 2.16, z: 11.22 },
   },
   coveSeat: {
-    x: 16.15,
-    z: 11.45,
-    eye: [16.15, 2.15, 11.45],
-    look: [12.25, 1.52, 10.25],
+    x: 16.55,
+    z: 12.15,
+    eye: [16.55, 2.08, 12.15],
+    look: [11.95, 1.48, 10.85],
     fov: 84,
     stand: [17.05, 1.24, 9.75],
   },
   raftSeaSeat: {
-    x: 12.72,
-    z: 9.56,
-    eye: [12.72, 1.48, 9.56],
-    look: [11.65, 1.55, 32.0],
-    fov: 86,
-    stand: [13.25, 0.42, 10.35],
+    x: 11.95,
+    z: 10.60,
+    eye: [11.95, 1.74, 10.60],
+    look: [11.75, 1.50, 30.0],
+    fov: 88,
+    stand: [12.75, 0.84, 10.25],
   },
   raftCabinSeat: {
-    x: 12.22,
-    z: 11.12,
-    eye: [12.22, 1.52, 11.12],
-    look: [0.0, 7.6, 0.8],
-    fov: 84,
-    stand: [13.05, 0.42, 10.35],
+    x: 12.68,
+    z: 10.02,
+    eye: [12.68, 1.66, 10.02],
+    look: [0.0, 6.2, 0.8],
+    fov: 88,
+    stand: [12.75, 0.84, 10.25],
   },
 };
 
@@ -252,13 +255,14 @@ export const REFUGE_RAFT_COVE = {
  */
 export function refugeSandHeightAt(x, z) {
   const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
-  // Distance outside the dry sheltered pad under the banana-leaf refuge overhang
-  const dxWest = Math.max(0, 16.35 - x);
-  const dxEast = Math.max(0, x - 19.65);
-  const dzSouth = Math.max(0, z - 9.85);
-  const dzNorth = Math.max(0, 5.75 - z);
-  const dOut = Math.hypot(dxWest * 1.05 + dxEast * 0.9, dzSouth * 0.95 + dzNorth * 1.15);
-  const u = dOut / 3.25;
+  // Organic rounded fine-sand cove pad beneath the overhanging banana-leaf refuge ledge
+  const cx = 17.85;
+  const cz = 8.95;
+  const nx = (x - cx) / 2.25;
+  const nz = (z - cz) / 3.25;
+  const rEll = Math.hypot(nx, nz);
+  const dOut = Math.max(0, (rEll - 0.88) * 2.45);
+  const u = dOut / 2.95;
   let y = 1.24 - 1.38 * ((Math.sqrt(u * u + 0.015) - 0.122) / 0.89);
   if (u > 1) {
     y -= (u - 1) * (u - 1) * 0.72;
@@ -435,14 +439,14 @@ export const WALK_AREAS = [
   },
   // Dry & wet fine-sand cove underneath the banana-leaf refuge ledge.
   {
-    minX: 14.95, maxX: 19.65, minZ: 5.85, maxZ: 11.85,
+    minX: 14.95, maxX: 19.65, minZ: 5.85, maxZ: 12.55,
     ground: (x, z) => Math.max(0.28, refugeSandHeightAt(x, z)),
     tag: 'refugeSandCove',
   },
   // Wooden boarding gangplank from the fine-sand shore directly onto the moored raft deck.
   {
-    minX: 13.75, maxX: 15.65, minZ: 9.15, maxZ: 10.55,
-    ground: (x) => lerpY(REFUGE_RAFT_COVE.raft.deckY, 0.96, (x - 13.85) / 1.65),
+    minX: 13.45, maxX: 15.65, minZ: 8.85, maxZ: 10.25,
+    ground: (x) => lerpY(REFUGE_RAFT_COVE.raft.deckY, 0.96, (x - 13.55) / 1.95),
     tag: 'raftGangplank',
   },
   // Walkable hand-lashed covered fishing raft deck.

@@ -352,16 +352,17 @@ const RAIN_COMMON = /* glsl */ `
     return inside * below;
   }
 
-  // Dry pocket beneath the stretched oilcloth canvas rain canopy on the moored fishing raft.
+  // Dry pocket beneath the curved arched bamboo-ribbed dark oilcloth hood on the moored fishing boat.
   float raftShield(vec3 p) {
-    float ruffle = 0.05 * sin(p.z * 3.8 + p.x * 2.1) + 0.025 * sin(p.x * 7.2 - p.z * 2.9);
-    float inside = smoothstep(uRaftXZ.x - 0.16, uRaftXZ.x + 0.08, p.x);
-    inside *= 1.0 - smoothstep(uRaftXZ.y - 0.08, uRaftXZ.y + 0.16, p.x);
+    float ruffle = 0.035 * sin(p.z * 4.2 + p.x * 2.1) + 0.018 * sin(p.x * 7.2 - p.z * 2.9);
+    float inside = smoothstep(uRaftXZ.x - 0.14, uRaftXZ.x + 0.08, p.x);
+    inside *= 1.0 - smoothstep(uRaftXZ.y - 0.08, uRaftXZ.y + 0.14, p.x);
     inside *= smoothstep(uRaftXZ.z - 0.16, uRaftXZ.z + 0.08, p.z);
     inside *= 1.0 - smoothstep(uRaftXZ.w - 0.08, uRaftXZ.w + 0.16, p.z);
     float u = clamp(abs(p.x - uRaftY.z) / max(0.1, uRaftY.w), 0.0, 1.0);
-    float roofY = mix(uRaftY.x, uRaftY.y, u) + ruffle;
-    float below = smoothstep(-0.08, 0.36, roofY - p.y);
+    float arch = sqrt(max(0.0, 1.0 - u * u));
+    float roofY = mix(uRaftY.y, uRaftY.x, arch) + ruffle;
+    float below = smoothstep(-0.08, 0.34, roofY - p.y);
     return inside * below;
   }
 
@@ -1066,18 +1067,18 @@ export class StormRain {
       },
       uRaftXZ: {
         value: new THREE.Vector4(
-          REFUGE_RAFT_COVE.raft.minX - 0.08,
-          REFUGE_RAFT_COVE.raft.maxX + 0.08,
-          REFUGE_RAFT_COVE.raft.minZ - 0.12,
-          REFUGE_RAFT_COVE.raft.maxZ + 0.12
+          REFUGE_RAFT_COVE.raft.minX - 0.04,
+          REFUGE_RAFT_COVE.raft.maxX + 0.04,
+          (REFUGE_RAFT_COVE.raft.canopyMinZ ?? REFUGE_RAFT_COVE.raft.minZ) - 0.14,
+          (REFUGE_RAFT_COVE.raft.canopyMaxZ ?? REFUGE_RAFT_COVE.raft.maxZ) + 0.14
         ),
       },
       uRaftY: {
         value: new THREE.Vector4(
           REFUGE_RAFT_COVE.raft.ridgeY,
-          REFUGE_RAFT_COVE.raft.eaveY,
+          REFUGE_RAFT_COVE.raft.baseY + (REFUGE_RAFT_COVE.raft.deckOffset ?? 0.50) + 0.36,
           REFUGE_RAFT_COVE.raft.x,
-          (REFUGE_RAFT_COVE.raft.maxX - REFUGE_RAFT_COVE.raft.minX) * 0.5 + 0.08
+          (REFUGE_RAFT_COVE.raft.maxX - REFUGE_RAFT_COVE.raft.minX) * 0.5
         ),
       },
       uRefugeCoveXZ: {
@@ -1725,6 +1726,14 @@ export class StormRain {
 
   setPointScale(scale) {
     if (Number.isFinite(scale) && scale > 1) this.shared.uPointScale.value = scale;
+  }
+
+  // Shift the curved boat canopy's dry pocket vertically as the boat floats up & down with the tide.
+  setRaftHeightOffset(dy = 0) {
+    const off = Number.isFinite(dy) ? dy : 0;
+    this.shared.uRaftY.value.x = REFUGE_RAFT_COVE.raft.ridgeY + off;
+    this.shared.uRaftY.value.y =
+      REFUGE_RAFT_COVE.raft.baseY + (REFUGE_RAFT_COVE.raft.deckOffset ?? 0.50) + 0.36 + off;
   }
 
   // Fold/raise the parasol's dry pocket. The visual canopy is animated by the

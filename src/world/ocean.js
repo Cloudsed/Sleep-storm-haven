@@ -149,9 +149,13 @@ const vertexShader = /* glsl */ `
     float camDist = length(p - cameraPosition.xz);
     float islandDist = length(p);
 
-    // Waves flatten in the lee of the rocks so the sea never slices through
-    // the island silhouette; foam covers the transition.
+    // Waves flatten in the lee of the rocks & inside the reef-ringed fishing cove
+    // so the sea never slices through the island or floods the moored raft deck;
+    // gentle rhythmic tidal swell remains so the raft visibly rides up and down.
     float shelter = mix(0.26, 1.0, smoothstep(8.0, 26.0, islandDist));
+    float coveDist = length(p - vec2(11.95, 10.85));
+    float coveShelter = mix(0.24, 1.0, smoothstep(3.8, 12.5, coveDist));
+    shelter *= coveShelter;
     float farFade = 1.0 - smoothstep(620.0, 2400.0, camDist);
 
     vec3 disp = vec3(0.0);
@@ -207,6 +211,9 @@ const vertexShader = /* glsl */ `
     float n4 = vnoise(p * 1.9 + vec2(uTime * 0.22, -uTime * 0.18));
     disp.y += (n1 - 0.5) * roughAmp * 1.7 + (n2 - 0.5) * roughAmp * 0.72
       + (n3 - 0.5) * roughAmp * 0.30 + (n4 - 0.5) * roughAmp * 0.12;
+    // Slow rhythmic ocean tide cycle so shore & floating raft visibly heave with rising water.
+    float tideWave = (0.20 * sin(uTime * 0.16) + 0.07 * sin(uTime * 0.37 + 1.2)) * farFade;
+    disp.y += tideWave;
 
     wp.x += disp.x;
     wp.z += disp.z;
@@ -718,7 +725,40 @@ export class StormOcean {
     this.mesh.receiveShadow = false;
     scene.add(this.mesh);
 
+    this.waveA = waveA;
+    this.waveB = waveB;
     this.#discoverLamp();
+  }
+
+  /**
+   * Analytic CPU mirror of the ocean vertex shader's wave/tide displacement at
+   * world (x, z) so floating craft (like the moored fishing raft) rise and fall
+   * smoothly in exact sync with incoming swells and tides, never clipping water.
+   */
+  sampleHeight(x, z) {
+    const smoothstep = (e0, e1, v) => {
+      const t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
+    const islandDist = Math.hypot(x, z);
+    let shelter = 0.26 + 0.74 * smoothstep(8.0, 26.0, islandDist);
+    const coveDist = Math.hypot(x - 11.95, z - 10.85);
+    shelter *= 0.24 + 0.76 * smoothstep(3.8, 12.5, coveDist);
+    const storm = this.smoothStorm;
+    const t = this.time;
+    let y = 0.20 * Math.sin(t * 0.16) + 0.07 * Math.sin(t * 0.37 + 1.2);
+    for (let i = 0; i < this.waveA.length; i++) {
+      const wA = this.waveA[i];
+      const wB = this.waveB[i];
+      const k = wA.z;
+      const lam = TAU / k;
+      const chopMix = Math.max(0, Math.min(1, (92.0 - lam) * 0.0115));
+      const gain = (0.30 + 0.70 * storm) * (1 - chopMix) + (0.03 + 0.97 * storm) * chopMix;
+      const amp = wA.w * gain * shelter;
+      const phase = k * (wA.x * x + wA.y * z) - wB.y * t + wB.z;
+      y += amp * Math.sin(phase);
+    }
+    return y;
   }
 
   // The porch lantern is the hero light of the whole scene and is what warms

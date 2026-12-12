@@ -391,17 +391,17 @@ function frame(now) {
     let raftTarget = 0;
     const onRefugeRaftZone =
       player.groundY < 4.6 &&
-      player.position.x > 10.6 &&
+      player.position.x > 9.8 &&
       player.position.x < 20.4 &&
       player.position.z > 5.0 &&
-      player.position.z < 13.6;
+      player.position.z < 13.8;
     if (onRefugeRaftZone) {
       raftTarget = player.groundY <= 2.4 ? 1.0 : clamp(1.0 - (player.groundY - 2.4) / 2.2, 0.25, 1.0);
     }
     const onRaftDeck =
       player.seated && (currentSitSpot?.id === 'raftSeaSeat' || currentSitSpot?.id === 'raftCabinSeat')
         ? 1
-        : player.position.x < 14.4 && player.groundY < 1.0
+        : player.position.x < 13.8 && player.groundY < 1.15
           ? 1
           : 0;
     if (Math.abs(raftTarget - raftAudioAmt) > 0.02 || (raftTarget > 0.05 && frameCount % 12 === 0)) {
@@ -543,6 +543,30 @@ function frame(now) {
   }
   sky.update(dt, elapsed, camera, flash);
   ocean.update(dt, camera, flash, rainAmount);
+  world.update(dt, {
+    camera,
+    flash,
+    wind,
+    rain: rainAmount,
+    scenePreset: activeScene,
+    sitting: player.seated,
+    active: started,
+    ocean,
+  });
+
+  // Sync the curved boat canopy's rain shield & viewer eye height smoothly with live tidal buoyancy!
+  const raftDeltaY = world.getRaftDeltaY?.() || 0;
+  rain.setRaftHeightOffset?.(raftDeltaY);
+  const ridingRaft =
+    (player.seated && (currentSitSpot?.id === 'raftSeaSeat' || currentSitSpot?.id === 'raftCabinSeat')) ||
+    (!player.seated &&
+      player.groundY < 1.15 &&
+      player.position.x >= REFUGE_RAFT_COVE.raft.minX &&
+      player.position.x <= REFUGE_RAFT_COVE.raft.maxX &&
+      player.position.z >= REFUGE_RAFT_COVE.raft.minZ &&
+      player.position.z <= REFUGE_RAFT_COVE.raft.maxZ);
+  player.setRaftLift?.(ridingRaft ? raftDeltaY : 0);
+
   rain.update(dt, { camera, wind, rain: rainAmount, flash });
   rain.setPointScale(rainPointScale());
   spray.update(dt, {
@@ -552,16 +576,6 @@ function frame(now) {
     pointScale: rainPointScale(),
   });
   leviathan.update(dt, { flash, camera });
-
-  world.update(dt, {
-    camera,
-    flash,
-    wind,
-    rain: rainAmount,
-    scenePreset: activeScene,
-    sitting: player.seated,
-    active: started,
-  });
 
   if (started && audio?.ready) {
     creatureTimer -= dt;

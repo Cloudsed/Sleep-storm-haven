@@ -439,7 +439,7 @@ export class World {
     return this.setPersonalUmbrella(!this.personalUmbrellaOpen);
   }
 
-  update(dt, { camera, flash = 0, wind = 0.7, rain = 0.8, scenePreset = null, sitting = false, active = true } = {}) {
+  update(dt, { camera, flash = 0, wind = 0.7, rain = 0.8, scenePreset = null, sitting = false, active = true, ocean = null } = {}) {
     this.time += dt;
     this.flash = flash;
     const t = this.time;
@@ -503,10 +503,28 @@ export class World {
       rain,
     });
     this.bridge.update(dt, { time: t, wind: clamp(wind * 1.8, 0, 1.5), rain });
-    this.refuge.update(dt, { time: t, wind, rain, flash });
+    let waterY = 0;
+    let waterSlopeX = 0;
+    let waterSlopeZ = 0;
+    if (ocean?.sampleHeight) {
+      const rx = REFUGE_RAFT_COVE.raft.x;
+      const rz = REFUGE_RAFT_COVE.raft.z;
+      waterY = ocean.sampleHeight(rx, rz);
+      const hPx = ocean.sampleHeight(rx + 1.4, rz);
+      const hMx = ocean.sampleHeight(rx - 1.4, rz);
+      const hPz = ocean.sampleHeight(rx, rz + 1.8);
+      const hMz = ocean.sampleHeight(rx, rz - 1.8);
+      waterSlopeX = (hPx - hMx) / 2.8;
+      waterSlopeZ = (hPz - hMz) / 3.6;
+    }
+    this.refuge.update(dt, { time: t, wind, rain, flash, waterY, waterSlopeX, waterSlopeZ });
     this.island.update?.(dt, { time: t, day: p.windows?.day ?? 0, flash, rain, lampOn: this.lampOn });
 
     return { lampOn: this.lampOn };
+  }
+
+  getRaftDeltaY() {
+    return this.refuge?.getRaftDeltaY?.() || 0;
   }
 
   dispose() {
