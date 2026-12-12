@@ -150,6 +150,37 @@ export const TIN_CANOPY = {
   seatEye: { x: 2.32, y: 8.38, z: -0.60 },
 };
 
+// Expanded 2nd-floor rain-viewing terrace on the far refuge boulder, stretched
+// right up against the giant mossy rock face with a woven burlap/linen canopy,
+// low wooden railings, central driftwood tea table, and twin panoramic seats
+// (View 1: full original stilt cabin panorama; View 2: wide open stormy sea).
+const BURLAP_FLOOR_Y = DECK.topY + CABIN_LIFT + 3.55; // 11.30 (TOP_Y)
+export const BURLAP_CANOPY = {
+  floorY: BURLAP_FLOOR_Y,
+  minX: 16.55,
+  maxX: 20.65,
+  minZ: 6.25,
+  maxZ: 10.35,
+  ridgeY: BURLAP_FLOOR_Y + 2.68, // 13.98
+  eaveY: BURLAP_FLOOR_Y + 2.34,  // 13.64
+  table: { x: 18.55, z: 8.35 },
+  lamp: { x: 18.58, y: BURLAP_FLOOR_Y + 0.72, z: 8.28 },
+  cabinSeat: {
+    x: 19.62,
+    z: 8.22,
+    eye: [19.62, BURLAP_FLOOR_Y + 1.18, 8.22],
+    look: [0.0, 9.6, 1.0],
+    fov: 80,
+  },
+  seaSeat: {
+    x: 18.45,
+    z: 7.22,
+    eye: [18.45, BURLAP_FLOOR_Y + 1.18, 7.22],
+    look: [17.4, BURLAP_FLOOR_Y + 0.15, 28.0],
+    fov: 82,
+  },
+};
+
 export const DOOR = {
   minX: -2.03,
   maxX: -0.76,
@@ -242,18 +273,18 @@ export const WALK_AREAS = [
   { minX: -4.88, maxX: -3.95, minZ: -4.62, maxZ: -3.26, groundY: UPPER_DECK_Y, tag: 'cabinStairLanding' },
   { minX: -4.05, maxX: 4.05, minZ: -4.62, maxZ: 1.58, groundY: UPPER_DECK_Y, tag: 'upperTerrace' },
   { minX: 4.5, maxX: 15.4, minZ: 2.3, maxZ: 3.7, groundY: GROUND_Y, tag: 'bridge' },
-  // Lower rock ledge + the new southern shelf.
+  // Lower rock ledge + widened shelter-to-stairs boardwalk & southern shelf.
   { minX: 14.5, maxX: 21.6, minZ: 0.3, maxZ: 6.3, groundY: GROUND_Y, tag: 'ledge' },
-  { minX: 15.72, maxX: 16.35, minZ: 5.5, maxZ: 9.0, groundY: GROUND_Y, tag: 'lowerWestCorridor' },
+  { minX: 15.15, maxX: 18.85, minZ: 5.2, maxZ: 9.0, groundY: GROUND_Y, tag: 'lowerWestCorridor' },
   { minX: 16.35, maxX: 18.75, minZ: 7.4, maxZ: 9.0, groundY: GROUND_Y, tag: 'lowerSouthDeck' },
   { minX: 18.75, maxX: 20.5, minZ: 7.95, maxZ: 9.0, groundY: GROUND_Y, tag: 'lowerSouthDeckEast' },
   { minX: 20.5, maxX: 21.25, minZ: 7.95, maxZ: 8.3, groundY: GROUND_Y, tag: 'lowerSouthDeckTip' },
   // Bamboo shelter floor (negligible +7.5 cm; kept explicit for future props).
   { minX: 16.3, maxX: 19.95, minZ: 0.42, maxZ: 5.75, groundY: SHELTER_FLOOR_Y, tag: 'shelterFloor' },
-  // Stair from the south shelf up to the mid nook.
+  // Widened stair from the shelter exit boardwalk up to the mid nook.
   {
-    minX: 16.25, maxX: 18.9, minZ: 6.45, maxZ: 7.62,
-    ground: (x) => lerpY(GROUND_Y + 0.02, MID_Y, (x - 16.3) / 2.55),
+    minX: 16.05, maxX: 18.9, minZ: 6.18, maxZ: 7.68,
+    ground: (x) => lerpY(GROUND_Y + 0.02, MID_Y, (x - 16.12) / 2.72),
     tag: 'stairsLowerMid',
   },
   // Mid nook / balcony / cave mouth.
@@ -263,21 +294,22 @@ export const WALK_AREAS = [
   // Cave passages at mid height.
   { minX: 20.95, maxX: 22.7, minZ: 4.45, maxZ: 5.75, groundY: MID_Y, tag: 'cavePassage' },
   { minX: 20.65, maxX: 22.85, minZ: 2.85, maxZ: 4.55, groundY: MID_Y, tag: 'caveChamber' },
-  // Stair from mid balcony up to the switchback landing.
+  // Widened stair from mid balcony up to the switchback landing.
   {
-    minX: 21.4, maxX: 22.25, minZ: 7.9, maxZ: 9.45,
-    ground: (x, z) => lerpY(MID_Y, LANDING_MID_Y, (z - 7.95) / 1.45),
+    minX: 21.1, maxX: 22.42, minZ: 7.85, maxZ: 9.5,
+    ground: (x, z) => lerpY(MID_Y, LANDING_MID_Y, (z - 7.92) / 1.48),
     tag: 'stairsMidLanding',
   },
-  { minX: 21.4, maxX: 22.25, minZ: 9.35, maxZ: 10.25, groundY: LANDING_MID_Y, tag: 'midLanding' },
-  // Switchback stair up to the exposed top terrace: x 21.45 -> 20.2.
+  { minX: 21.1, maxX: 22.42, minZ: 9.35, maxZ: 10.55, groundY: LANDING_MID_Y, tag: 'midLanding' },
+  // Widened switchback stair up to the expanded boulder burlap terrace: x 21.18 -> 19.95.
   {
-    minX: 20.15, maxX: 21.5, minZ: 9.4, maxZ: 10.2,
-    ground: (x) => lerpY(LANDING_MID_Y, TOP_Y, (21.45 - x) / 1.25),
+    minX: 19.92, maxX: 21.22, minZ: 9.35, maxZ: 10.55,
+    ground: (x) => lerpY(LANDING_MID_Y, TOP_Y, (21.18 - x) / 1.24),
     tag: 'stairsTop',
   },
-  { minX: 17.05, maxX: 20.95, minZ: 8.35, maxZ: 9.4, groundY: TOP_Y, tag: 'topTerrace' },
-  { minX: 17.05, maxX: 20.2, minZ: 9.4, maxZ: 10.85, groundY: TOP_Y, tag: 'topTerraceSouth' },
+  // Expanded 2nd-floor boulder viewing terrace extending all the way north to the giant boulder face.
+  { minX: 16.3, maxX: 20.92, minZ: 6.08, maxZ: 9.42, groundY: TOP_Y, tag: 'topTerrace' },
+  { minX: 16.3, maxX: 20.05, minZ: 9.4, maxZ: 11.1, groundY: TOP_Y, tag: 'topTerraceSouth' },
 ];
 
 /**

@@ -13,6 +13,8 @@
  *   --tent     <path>   Rain hitting banana leaves / tent shelter (芭蕉叶棚 / 帐篷)
  *   --glass    <path>   Rain hitting a glass skylight / window (二楼玻璃天窗)
  *   --tin      <path>   Rain hitting a corrugated tin roof (二楼波纹铁皮顶)
+ *   --burlap   <path>   Rain hitting woven burlap / coarse linen canopy (岩台麻布天幕)
+ *   --rock     <path>   Rain dripping onto wet basalt rock / stone (巨石湿岩雨滴)
  *
  * Optional:
  *   --duration <sec>    Target clip duration in seconds (default: 22)
@@ -31,7 +33,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const TARGET_JS = path.join(ROOT, 'src', 'audio', 'cc0-samples.js');
-const KEYS = ['umbrella', 'tarp', 'tent', 'glass', 'tin'];
+const KEYS = ['umbrella', 'tarp', 'tent', 'glass', 'tin', 'burlap', 'rock'];
 
 // Parse CLI args
 const args = process.argv.slice(2);

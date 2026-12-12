@@ -164,7 +164,7 @@ export class StormAudio {
     // from the scene"; explicit values win and are crossfaded, never snapped.
     this._insideAmount = -1;
     this._underCanopyAmount = -1;
-    this._overheadType = 'none'; // none | leaf | tarp | glass | tin
+    this._overheadType = 'none'; // none | leaf | tarp | glass | tin | burlap
     this._overheadAmount = 0;
     this._personalOpen = false;
     this._personalEngaged = false;
@@ -1064,6 +1064,13 @@ export class StormAudio {
         amount = 1;
         handled = true;
       } else if (
+        name === 'burlap' || name === 'linen' || name === 'cloth' ||
+        name === 'woven' || name === 'hemp' || name === 'jute'
+      ) {
+        type = 'burlap';
+        amount = 1;
+        handled = true;
+      } else if (
         name === 'umbrella' || name === 'bigumbrella' || name === 'canopy' ||
         name === 'porch'
       ) {
@@ -1097,6 +1104,7 @@ export class StormAudio {
       if (name === 'tarp' || name === 'canvas' || name === 'sail') type = 'tarp';
       else if (name === 'glass' || name === 'skylight' || name === 'glassroof') type = 'glass';
       else if (name === 'tin' || name === 'metal' || name === 'tinroof' || name === 'metalroof') type = 'tin';
+      else if (name === 'burlap' || name === 'linen' || name === 'cloth' || name === 'woven') type = 'burlap';
       else if (name === 'none' || name === 'open') type = 'none';
       else type = 'leaf';
       amount = typeOrAmount.amount == null
@@ -1377,6 +1385,7 @@ export class StormAudio {
       this._leafActivity(),
       this._glassOverheadAmount(),
       this._tinOverheadAmount(),
+      this._burlapOverheadAmount(),
       this._bigCanopyAmount(),
       this._personalAmount(),
       this._underDeckAmount
@@ -1471,6 +1480,19 @@ export class StormAudio {
       const tinLoad = (0.42 + 0.58 * s.rain) * (0.6 + 0.4 * s.storm);
       if (rnd() < 0.18 + 0.42 * tinOverhead * tinLoad) {
         this._tinRoofImpact(rnd() < 0.18 + 0.14 * s.rain);
+      }
+    }
+
+    // Boulder 2nd-floor Woven Burlap Canopy: soft coarse-linen impacts (primary)
+    // + crisp wet-rock mineral raindrop ticks off the giant boulder right beside you.
+    const burlapOverhead = this._burlapOverheadAmount();
+    if (burlapOverhead > 0.05 && s.rain > 0.08) {
+      const burlapLoad = (0.38 + 0.62 * s.rain) * (0.64 + 0.36 * s.storm);
+      if (rnd() < 0.16 + 0.38 * burlapOverhead * burlapLoad) {
+        this._burlapRoofImpact(rnd() < 0.18 + 0.14 * s.rain);
+      }
+      if (rnd() < 0.10 + 0.24 * burlapOverhead * burlapLoad) {
+        this._rockStoneDrip(0.55 + rnd() * 0.6);
       }
     }
 
@@ -1574,6 +1596,10 @@ export class StormAudio {
     return this._overheadType === 'tin' ? clamp01(this._overheadAmount) : 0;
   }
 
+  _burlapOverheadAmount() {
+    return this._overheadType === 'burlap' ? clamp01(this._overheadAmount) : 0;
+  }
+
   /** Effective refuge-roof activity, including explicit shelter + overhead. */
   _leafActivity() {
     return clamp01(
@@ -1646,8 +1672,9 @@ export class StormAudio {
     const leafActivity = this._leafActivity() * (1 - 0.85 * cave);
     const glassAmt = this._glassOverheadAmount();
     const tinAmt = this._tinOverheadAmount();
+    const burlapAmt = this._burlapOverheadAmount();
     const underDeck = clamp01(this._underDeckAmount);
-    const canopyRoofMute = clamp01(Math.max(leafActivity, glassAmt, tinAmt, underDeck));
+    const canopyRoofMute = clamp01(Math.max(leafActivity, glassAmt, tinAmt, burlapAmt, underDeck));
     const anyCanopy = clamp01(Math.max(canopyRoofMute, bigCanopy, personal));
     const bridgeAmt = clamp01(this._bridgeAmbience);
     const bridgeFlowDuck = clamp01(Math.max(personal, bridgeAmt));
@@ -1715,15 +1742,15 @@ export class StormAudio {
     setGain(n.rainFloorBus, 0.065 * rainBase * (0.72 + 0.28 * storm));
 
     // --- wind: warm coastal body / soft breath / gentle high air ------------
-    const windBase = wind * seaWindMul;
+    const windBase = wind * seaWindMul * (1 - 0.28 * burlapAmt);
     setGain(n.windLowGain, 0.36 * windBase * (0.55 + 0.65 * storm));
     setGain(n.windMidGain, 0.20 * windBase * (0.5 + 0.75 * storm));
     const whistleGate = Math.max(0, storm - 0.52) / 0.48;
     setGain(n.windWhistleGain, 0.032 * windBase * whistleGate * whistleGate);
 
     // --- sea: deep oceanic swell / velvety foam -----------------------------
-    // High on the rope bridge or inside the cliff cave, soften roaring surf &
-    // foam so ocean waves feel naturally distant rather than like rushing water.
+    // High on the rope bridge, inside the cliff cave, or sheltered high on the
+    // boulder burlap terrace, soften roaring surf & foam so the sea stays quiet.
     const seaBase = sea * seaWindMul;
     setGain(
       n.seaGain,
@@ -1732,7 +1759,8 @@ export class StormAudio {
         (0.5 + 0.55 * storm) *
         (1 - 0.50 * bridgeFlowDuck) *
         (1 - 0.38 * cave) *
-        (1 - 0.30 * underDeck)
+        (1 - 0.30 * underDeck) *
+        (1 - 0.62 * burlapAmt)
     );
     setGain(
       n.seaFoamGain,
@@ -1741,7 +1769,8 @@ export class StormAudio {
         (0.35 + 0.65 * storm) *
         (1 - 0.75 * bridgeFlowDuck) *
         (1 - 0.50 * cave) *
-        (1 - 0.22 * underDeck)
+        (1 - 0.22 * underDeck) *
+        (1 - 0.72 * burlapAmt)
     );
 
     // --- rain drumming on the wooden cabin roof (rich, warm, womb-like indoors) ---
@@ -1854,6 +1883,17 @@ export class StormAudio {
     setGain(n.tinPatterGain, 0.52 * pavLoad);
     setGain(n.tinImpactBus, 0.66 * tinAmt * rainMul * surfMul);
     setGain(n.sampleTinBus, 1.16 * tinAmt * cc0Scale);
+
+    // --- Boulder 2nd-floor Woven Burlap Canopy (primary) + Wet Rock Drips (secondary) ---
+    // Real CC0 canvas/woven-cloth rain recording leads overhead with tactile coarse-weave
+    // body, accompanied by real CC0 rain-on-stone drips off the giant boulder beside you
+    // while the distant sea stays gentle and low.
+    setGain(n.burlapRoofBus, 0.42 * burlapAmt * surfMul);
+    setGain(n.burlapPatterGain, 0.54 * pavLoad);
+    setGain(n.burlapImpactBus, 0.72 * burlapAmt * rainMul * surfMul);
+    setGain(n.sampleBurlapBus, 1.26 * burlapAmt * cc0Scale);
+    setGain(n.sampleRockBus, 0.60 * burlapAmt * cc0Scale);
+    setGain(n.rockDripImpactBus, 0.58 * burlapAmt * rainMul * surfMul);
 
     // --- Under-deck sandy cove: rain hitting open sea & shallow shore (primary hero)
     // + overhead wooden deck planks + diffused coastal rock-alcove echo behind you ---
@@ -2815,6 +2855,11 @@ export class StormAudio {
     const tinRoofBus = gain(0);
     const tinImpactBus = gain(0);
     const sampleTinBus = gain(0);
+    const burlapRoofBus = gain(0);
+    const burlapImpactBus = gain(0);
+    const sampleBurlapBus = gain(0);
+    const sampleRockBus = gain(0);
+    const rockDripImpactBus = gain(0);
     const seaRainBus = gain(0);
     const shoreWaterRainBus = gain(0);
     const shoreSplashImpactBus = gain(0);
@@ -2911,6 +2956,11 @@ export class StormAudio {
     tinRoofBus.connect(mix);
     tinImpactBus.connect(mix);
     sampleTinBus.connect(mix);
+    burlapRoofBus.connect(mix);
+    burlapImpactBus.connect(mix);
+    sampleBurlapBus.connect(mix);
+    sampleRockBus.connect(mix);
+    rockDripImpactBus.connect(mix);
     seaRainBus.connect(mix);
     shoreWaterRainBus.connect(mix);
     shoreSplashImpactBus.connect(mix);
@@ -3029,6 +3079,11 @@ export class StormAudio {
     send(tinRoofBus, 0.1);
     send(tinImpactBus, 0.12);
     send(sampleTinBus, 0.09);
+    send(burlapRoofBus, 0.11);
+    send(burlapImpactBus, 0.12);
+    send(sampleBurlapBus, 0.10);
+    send(sampleRockBus, 0.18);
+    send(rockDripImpactBus, 0.22);
     send(windowClosedBus, 0.12);
     send(windowOpenBus, 0.16);
     send(windowDetailBus, 0.1);
@@ -3268,6 +3323,42 @@ export class StormAudio {
     const sampleTinLP = filter('lowpass', 11000, 0.55);
     sampleTinHP.connect(sampleTinLP);
     sampleTinLP.connect(sampleTinBus);
+    // Woven burlap / coarse linen canopy CC0 field recording: warm fibrous weave body.
+    const sampleBurlapHP = filter('highpass', 135, 0.6);
+    const sampleBurlapBody = filter('peaking', 420, 0.75);
+    sampleBurlapBody.gain.value = 2.2;
+    const sampleBurlapWeave = filter('peaking', 1650, 0.85);
+    sampleBurlapWeave.gain.value = 1.4;
+    const sampleBurlapLP = filter('lowpass', 5800, 0.55);
+    sampleBurlapHP.connect(sampleBurlapBody);
+    sampleBurlapBody.connect(sampleBurlapWeave);
+    sampleBurlapWeave.connect(sampleBurlapLP);
+    sampleBurlapLP.connect(sampleBurlapBus);
+    // Wet basalt boulder raindrop CC0 field recording: crisp stone impact detail.
+    const sampleRockHP = filter('highpass', 280, 0.65);
+    const sampleRockPeak = filter('peaking', 2100, 0.8);
+    sampleRockPeak.gain.value = 1.8;
+    const sampleRockLP = filter('lowpass', 7200, 0.55);
+    sampleRockHP.connect(sampleRockPeak);
+    sampleRockPeak.connect(sampleRockLP);
+    sampleRockLP.connect(sampleRockBus);
+
+    // ----------------------------------------- boulder 2nd floor: woven burlap
+    // Warm damped coarse-jute/linen weave patter supporting the real CC0 burlap
+    // recording (zero metallic ping, zero hollow sine gurgle).
+    const burlapPatterHP = filter('highpass', 240, 0.6);
+    const burlapPatterBody = filter('peaking', 520, 0.75);
+    burlapPatterBody.gain.value = 2.0;
+    const burlapPatterLP = filter('lowpass', 3600, 0.55);
+    const burlapPatterGain = gain(0);
+    const burlapPatterA = startLoop(b.rainPatter, 0.91, 0.23);
+    const burlapPatterB = startLoop(b.rainPatter, 0.968, 0.71);
+    burlapPatterA.connect(burlapPatterHP);
+    burlapPatterB.connect(burlapPatterHP);
+    burlapPatterHP.connect(burlapPatterBody);
+    burlapPatterBody.connect(burlapPatterLP);
+    burlapPatterLP.connect(burlapPatterGain);
+    burlapPatterGain.connect(burlapRoofBus);
 
     // ----------------------------------------- 2nd floor: glass skylight roof
     // Clean high-frequency rigid-glass raindrop patter supporting the real CC0
@@ -3577,6 +3668,8 @@ export class StormAudio {
       [glassPatterB.playbackRate, 0.0034],
       [tinPatterA.playbackRate, 0.0035],
       [tinPatterB.playbackRate, 0.0039],
+      [burlapPatterA.playbackRate, 0.0036],
+      [burlapPatterB.playbackRate, 0.0034],
       [seaRainA.playbackRate, 0.0038],
       [seaRainB.playbackRate, 0.0042],
       [shoreRainA.playbackRate, 0.0039],
@@ -3668,6 +3761,16 @@ export class StormAudio {
       tinRoofBus,
       tinImpactBus,
       sampleTinBus,
+      burlapRoofBus,
+      burlapImpactBus,
+      sampleBurlapBus,
+      sampleBurlapHP,
+      sampleBurlapLP,
+      burlapPatterGain,
+      sampleRockBus,
+      sampleRockHP,
+      sampleRockLP,
+      rockDripImpactBus,
       seaRainBus,
       shoreWaterRainBus,
       shoreSplashImpactBus,
@@ -4621,6 +4724,109 @@ export class StormAudio {
     this._onAllEnded(sources, nodes);
   }
 
+  /**
+   * Woven burlap / coarse linen canopy raindrop impact: 100% broadband damped
+   * fibrous thud (220–780 Hz) + soft woven cloth contact patter (1.1–3.2 kHz).
+   * Zero sine oscillators, so it reads as warm, dry textile under steady rain.
+   */
+  _burlapRoofImpact(heavy = false) {
+    const ctx = this._ctx;
+    if (!ctx || !this._ready || this._disposed) return;
+    const amt = this._burlapOverheadAmount();
+    if (amt <= 0.05) return;
+    const now = ctx.currentTime + rand(0.004, 0.022);
+    const panner = this._panner(rand(-0.56, 0.56));
+    const bus = this._nodes && this._nodes.burlapImpactBus;
+    if (!panner || !bus) return;
+    panner.connect(bus);
+    const send = this._gain(heavy ? 0.12 : 0.08);
+    panner.connect(send);
+    send.connect(this._nodes.reverbSend);
+    const nodes = [panner, send];
+    const sources = [];
+
+    // 1) Damped coarse-weave fabric body thud (240–720 Hz, short fibrous decay).
+    const body = ctx.createBufferSource();
+    body.buffer = this._buffers.pink;
+    body.playbackRate.value = rand(0.75, 1.12);
+    const bodyBP = this._filter('bandpass', heavy ? rand(240, 440) : rand(380, 740), rand(0.85, 1.45));
+    const bodyG = this._gain(0.0001);
+    const bodyDur = heavy ? rand(0.026, 0.056) : rand(0.014, 0.032);
+    bodyG.gain.setValueAtTime(0.0001, now);
+    bodyG.gain.linearRampToValueAtTime((heavy ? rand(0.024, 0.044) : rand(0.012, 0.024)) * amt, now + 0.0022);
+    bodyG.gain.exponentialRampToValueAtTime(0.0001, now + bodyDur);
+    body.connect(bodyBP);
+    bodyBP.connect(bodyG);
+    bodyG.connect(panner);
+    body.start(now, rand(0, 6));
+    body.stop(now + bodyDur + 0.015);
+    nodes.push(body, bodyBP, bodyG);
+    sources.push(body);
+
+    // 2) Tactile jute/linen fibre surface brush (1.1–3.1 kHz).
+    const weave = ctx.createBufferSource();
+    weave.buffer = this._buffers.white;
+    weave.playbackRate.value = rand(0.95, 1.45);
+    const weaveBP = this._filter('bandpass', heavy ? rand(1150, 2100) : rand(1550, 3100), rand(0.95, 1.7));
+    const weaveG = this._gain(0.0001);
+    const weaveDur = heavy ? rand(0.014, 0.028) : rand(0.008, 0.018);
+    weaveG.gain.setValueAtTime(0.0001, now);
+    weaveG.gain.linearRampToValueAtTime((heavy ? rand(0.015, 0.028) : rand(0.008, 0.016)) * amt, now + 0.0014);
+    weaveG.gain.exponentialRampToValueAtTime(0.0001, now + weaveDur);
+    weave.connect(weaveBP);
+    weaveBP.connect(weaveG);
+    weaveG.connect(panner);
+    weave.start(now, rand(0, 6));
+    weave.stop(now + weaveDur + 0.015);
+    nodes.push(weave, weaveBP, weaveG);
+    sources.push(weave);
+
+    this._onAllEnded(sources, nodes);
+  }
+
+  /**
+   * Crisp unpitched wet-rock raindrop splash on the mossy basalt boulder face
+   * immediately flanking the 2nd-floor burlap terrace (zero hollow sine bubble).
+   */
+  _rockStoneDrip(power = 0.8) {
+    const ctx = this._ctx;
+    if (!ctx || !this._ready || this._disposed) return;
+    const amt = this._burlapOverheadAmount();
+    if (amt <= 0.05) return;
+    const now = ctx.currentTime + rand(0.006, 0.028);
+    const panner = this._panner(rand(-0.78, 0.78));
+    const bus = this._nodes && this._nodes.rockDripImpactBus;
+    if (!panner || !bus) return;
+    panner.connect(bus);
+    const send = this._gain(0.20);
+    panner.connect(send);
+    send.connect(this._nodes.reverbSend);
+    const nodes = [panner, send];
+    const sources = [];
+
+    // Sharp wet-stone mineral contact transient (1.1–4.5 kHz, 6–15 ms).
+    const hit = ctx.createBufferSource();
+    hit.buffer = this._buffers.white;
+    hit.playbackRate.value = rand(1.15, 1.9);
+    const hp = this._filter('highpass', 900, 0.7);
+    const bp = this._filter('bandpass', rand(1500, 4100), rand(1.1, 2.2));
+    const hg = this._gain(0.0001);
+    const hDur = rand(0.007, 0.018);
+    hg.gain.setValueAtTime(0.0001, now);
+    hg.gain.linearRampToValueAtTime(rand(0.012, 0.026) * power * amt, now + 0.001);
+    hg.gain.exponentialRampToValueAtTime(0.0001, now + hDur);
+    hit.connect(hp);
+    hp.connect(bp);
+    bp.connect(hg);
+    hg.connect(panner);
+    hit.start(now, rand(0, 6));
+    hit.stop(now + hDur + 0.015);
+    nodes.push(hit, hp, bp, hg);
+    sources.push(hit);
+
+    this._onAllEnded(sources, nodes);
+  }
+
   /** A single rain bead on the closed window glass. */
   _glassBead(heavy = false) {
     const ctx = this._ctx;
@@ -5508,7 +5714,7 @@ export class StormAudio {
       const out = {};
       this._canopySamples = out;
       this._canopyPlayers = {};
-      const names = ['umbrella', 'tarp', 'tent', 'glass', 'tin'];
+      const names = ['umbrella', 'tarp', 'tent', 'glass', 'tin', 'burlap', 'rock'];
       // Decode sequentially with frame yields so Opus decoding + normalization
       // never causes a frame drop right after entering the scene.
       for (const name of names) {

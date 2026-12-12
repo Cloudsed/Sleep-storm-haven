@@ -21,7 +21,7 @@
 
 import * as THREE from 'three';
 import { mulberry32, randRange, clamp, damp, TAU } from '../util/math.js';
-import { DECK, HUT, UPPER_DECK, UPPER_DECK_Y, GLASS_CANOPY, TIN_CANOPY, PORCH, CABIN_LIFT, beachHeightAt } from './layout.js';
+import { DECK, HUT, UPPER_DECK, UPPER_DECK_Y, GLASS_CANOPY, TIN_CANOPY, BURLAP_CANOPY, PORCH, CABIN_LIFT, beachHeightAt } from './layout.js';
 
 // ---------------------------------------------------------------------------
 // World-space anchors (derived, never hard-coded)
@@ -55,11 +55,11 @@ const REFUGE_CAVE = {
   ceilingY: DECK.topY + CABIN_LIFT + 1.6 + 2.2,
 };
 const REFUGE_NOOK = {
-  minX: 19.05,
+  minX: 16.25,
   maxX: 20.95,
-  minZ: 6.0,
-  maxZ: 8.05,
-  ceilingY: DECK.topY + CABIN_LIFT + 1.6 + 2.6,
+  minZ: 6.02,
+  maxZ: 11.15,
+  ceilingY: BURLAP_CANOPY.floorY - 0.12,
 };
 // The umbrella rig is tilted (porch.js rotates it by x=0.10, z=-0.035), which
 // slides the canopy a little on X/Z. Derive that offset from the rig so the dry
@@ -171,6 +171,8 @@ const RAIN_COMMON = /* glsl */ `
   uniform vec4 uTinY;        // tin roof backY, frontY, minZ, maxZ
   uniform vec4 uUnderDeckXZ; // under-deck sandy shelter min x, max x, min z, max z
   uniform float uUnderDeckY; // underside of cabin deck planks (world Y)
+  uniform vec4 uBurlapXZ;    // refuge 2nd-floor woven burlap canopy min x, max x, min z, max z
+  uniform vec4 uBurlapY;     // burlap canopy ridgeY, eaveY, midX, halfW
   // Coherent gust front. uGustFront = (dirX, dirZ, front distance along dir,
   // front width). uGust is the burst envelope, uGustArrival is the local
   // 0..1 "the front has passed the camera" factor and uGustMist thickens the
@@ -333,10 +335,23 @@ const RAIN_COMMON = /* glsl */ `
     return inside * below;
   }
 
+  // Dry pocket beneath the stretched woven burlap canopy on the boulder's 2nd-floor terrace.
+  float burlapShield(vec3 p) {
+    float ruffle = 0.06 * sin(p.z * 3.4 + p.x * 1.9) + 0.03 * sin(p.x * 6.8 - p.z * 2.5);
+    float inside = smoothstep(uBurlapXZ.x - 0.22, uBurlapXZ.x + 0.10, p.x);
+    inside *= 1.0 - smoothstep(uBurlapXZ.y - 0.10, uBurlapXZ.y + 0.22, p.x);
+    inside *= smoothstep(uBurlapXZ.z - 0.22, uBurlapXZ.z + 0.10, p.z);
+    inside *= 1.0 - smoothstep(uBurlapXZ.w - 0.10, uBurlapXZ.w + 0.22, p.z);
+    float u = clamp(abs(p.x - uBurlapY.z) / max(0.1, uBurlapY.w), 0.0, 1.0);
+    float roofY = mix(uBurlapY.x, uBurlapY.y, u) + ruffle;
+    float below = smoothstep(-0.10, 0.45, roofY - p.y);
+    return inside * below;
+  }
+
   float rainShield(vec3 p) {
     return clamp(
       roofShield(p) + canopyShield(p) + shelterShield(p) + caveShield(p) + nookShield(p) +
-      glassRoofShield(p) + tinRoofShield(p) + underDeckShield(p) + personalShield(p),
+      glassRoofShield(p) + tinRoofShield(p) + underDeckShield(p) + burlapShield(p) + personalShield(p),
       0.0,
       1.0
     );
@@ -1010,6 +1025,17 @@ export class StormRain {
       uUnderDeckY: {
         value: DECK_Y - DECK.thickness,
       },
+      uBurlapXZ: {
+        value: new THREE.Vector4(BURLAP_CANOPY.minX - 0.05, BURLAP_CANOPY.maxX + 0.05, BURLAP_CANOPY.minZ - 0.05, BURLAP_CANOPY.maxZ + 0.05),
+      },
+      uBurlapY: {
+        value: new THREE.Vector4(
+          BURLAP_CANOPY.ridgeY,
+          BURLAP_CANOPY.eaveY,
+          (BURLAP_CANOPY.minX + BURLAP_CANOPY.maxX) * 0.5,
+          (BURLAP_CANOPY.maxX - BURLAP_CANOPY.minX) * 0.5
+        ),
+      },
     };
     // Kept for callers that used to reach into the material uniforms.
     this.uniforms = this.shared;
@@ -1366,6 +1392,20 @@ export class StormRain {
       const z = randRange(rng, 5.6, 14.6);
       const y = Math.max(0.04, beachHeightAt(x, z) + 0.014);
       sites.push({ x, y, z, size: randRange(rng, 0.018, 0.054) });
+    }
+
+    // Wet boulder ledges & exposed rim planks surrounding the 2nd-floor burlap canopy.
+    for (let i = 0; i < 95; i++) {
+      const x = randRange(rng, 17.1, 21.4);
+      const z = randRange(rng, 4.9, 6.22);
+      const y = BURLAP_CANOPY.floorY + randRange(rng, 0.14, 1.85);
+      sites.push({ x, y, z, size: randRange(rng, 0.014, 0.036) });
+    }
+    for (let i = 0; i < 95; i++) {
+      const southEdge = rng() < 0.62;
+      const x = southEdge ? randRange(rng, 16.25, 20.4) : randRange(rng, 16.22, 16.58);
+      const z = southEdge ? randRange(rng, 10.32, 11.12) : randRange(rng, 6.1, 10.6);
+      sites.push({ x, y: BURLAP_CANOPY.floorY + 0.012, z, size: randRange(rng, 0.014, 0.036) });
     }
 
     // Harden the seeds once.

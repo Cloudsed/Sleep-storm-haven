@@ -21,6 +21,7 @@ import {
   UPPER_DECK_Y,
   GLASS_CANOPY,
   TIN_CANOPY,
+  BURLAP_CANOPY,
   STAIRS_UP,
   BEACH_COVE,
   STAIRS_BEACH,
@@ -79,14 +80,28 @@ export class World {
     }
     this.sitSpots = [
       {
-        id: 'topBench',
-        x: 17.45,
-        z: 9.55,
-        groundY: a.topCenter.y,
-        eye: new THREE.Vector3(17.45, a.topCenter.y + 1.22, 9.55),
-        look: new THREE.Vector3(11.0, a.topCenter.y + 0.55, 16.0),
-        name: '岩顶木凳',
-        toast: '坐在岩顶的木凳上。雨落在伞面上，海在脚下翻。',
+        id: 'burlapCabinSeat',
+        x: BURLAP_CANOPY.cabinSeat.x,
+        z: BURLAP_CANOPY.cabinSeat.z,
+        groundY: BURLAP_CANOPY.floorY,
+        fov: BURLAP_CANOPY.cabinSeat.fov,
+        stand: [18.95, BURLAP_CANOPY.floorY, 9.45],
+        eye: new THREE.Vector3(...BURLAP_CANOPY.cabinSeat.eye),
+        look: new THREE.Vector3(...BURLAP_CANOPY.cabinSeat.look),
+        name: '麻布下 · 远眺木屋座',
+        toast: '坐在编织麻布下。雨滴敲在粗麻布与巨石上，远处高桩木屋在雨幕中亮着暖灯。',
+      },
+      {
+        id: 'burlapSeaSeat',
+        x: BURLAP_CANOPY.seaSeat.x,
+        z: BURLAP_CANOPY.seaSeat.z,
+        groundY: BURLAP_CANOPY.floorY,
+        fov: BURLAP_CANOPY.seaSeat.fov,
+        stand: [18.45, BURLAP_CANOPY.floorY, 9.55],
+        eye: new THREE.Vector3(...BURLAP_CANOPY.seaSeat.eye),
+        look: new THREE.Vector3(...BURLAP_CANOPY.seaSeat.look),
+        name: '麻布下 · 临崖观海座',
+        toast: '背靠湿润巨石坐在麻布下。雨声叩响编织布与岩石，远海在低处轻轻翻涌。',
       },
       {
         id: 'caveSeat',
@@ -306,6 +321,8 @@ export class World {
       stove: new THREE.Vector3(STOVE_LIGHT.x, STOVE_LIGHT.y + CABIN_LIFT, STOVE_LIGHT.z),
       cove: new THREE.Vector3(BEACH_COVE.lamp.x, BEACH_COVE.lamp.y + 0.08, BEACH_COVE.lamp.z),
       coveEave: new THREE.Vector3(BEACH_COVE.eaveLamp.x, BEACH_COVE.eaveLamp.y, BEACH_COVE.eaveLamp.z),
+      burlap: new THREE.Vector3(BURLAP_CANOPY.lamp.x, BURLAP_CANOPY.lamp.y + 0.08, BURLAP_CANOPY.lamp.z),
+      burlapCanopy: new THREE.Vector3(BURLAP_CANOPY.table.x, BURLAP_CANOPY.floorY + 2.25, BURLAP_CANOPY.table.z),
     };
   }
 

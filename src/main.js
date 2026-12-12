@@ -25,6 +25,7 @@ import {
   UPPER_DECK_Y,
   GLASS_CANOPY,
   TIN_CANOPY,
+  BURLAP_CANOPY,
   BEACH_COVE,
   WINDOWS,
   STOVE_LIGHT,
@@ -162,8 +163,19 @@ function computeRainExposure(x, y, z) {
   if (y < 10.75 && x > 15.9 && x < 20.34 && z > -0.06 && z < 5.58) {
     return 0;
   }
-  // 6) Mid-level sitting nook leaf awning.
-  if (Math.abs(y - 9.35) < 1.85 && x > 18.8 && x < 21.2 && z > 5.9 && z < 8.05) {
+  // 6) Mid-level sitting nook shielded beneath the expanded 2nd-floor terrace deck.
+  if (y < BURLAP_CANOPY.floorY - 0.15 && x > 16.25 && x < 20.95 && z > 6.02 && z < 11.15) {
+    return 0;
+  }
+  // 6b) 2nd-floor boulder woven burlap canopy.
+  if (
+    y >= BURLAP_CANOPY.floorY - 0.35 &&
+    y < BURLAP_CANOPY.ridgeY + 0.1 &&
+    x > BURLAP_CANOPY.minX - 0.1 &&
+    x < BURLAP_CANOPY.maxX + 0.1 &&
+    z > BURLAP_CANOPY.minZ - 0.1 &&
+    z < BURLAP_CANOPY.maxZ + 0.1
+  ) {
     return 0;
   }
   // 7) Sealed rock cave inside the boulder.
@@ -204,12 +216,15 @@ function scenePose(def) {
 function applyPlayerPose(def) {
   const pose = scenePose(def);
   if (pose.seatSpot) {
-    // Seed standing return position cleanly on the dry sand right in front of the beach chair.
-    const standPos = new THREE.Vector3(BEACH_COVE.chair.x, BEACH_COVE.floorY + player.standHeight, BEACH_COVE.chair.z + 1.05);
-    player.setPose({ position: [standPos.x, standPos.y, standPos.z], look: [standPos.x, standPos.y, standPos.z + 8], fov: pose.fov });
-    player.groundY = BEACH_COVE.floorY;
+    const spot = world?.sitSpots?.find((s) => s.id === pose.seatSpot) || null;
+    const gY = spot?.groundY ?? BEACH_COVE.floorY;
+    const sx = spot?.stand ? spot.stand[0] : BEACH_COVE.chair.x;
+    const sz = spot?.stand ? spot.stand[2] : BEACH_COVE.chair.z + 1.05;
+    const standPos = new THREE.Vector3(sx, gY + player.standHeight, sz);
+    player.setPose({ position: [standPos.x, standPos.y, standPos.z], look: [pose.eye.x, standPos.y, pose.eye.z], fov: pose.fov });
+    player.groundY = gY;
     player.sitExternal(pose.eye, pose.yaw, pose.pitch, pose.fov);
-    currentSitSpot = world?.sitSpots?.find((s) => s.id === pose.seatSpot) || null;
+    currentSitSpot = spot;
   } else if (pose.seat) {
     currentSitSpot = null;
     player.sitAt(pose.eye, pose.yaw, pose.pitch, pose.fov);
@@ -288,6 +303,7 @@ function frame(now) {
       setBridge?.call(audio, onBridge ? 0.62 : 0);
     }
     const inShelter =
+      player.groundY < 8.8 &&
       player.position.x > 14.7 &&
       player.position.x < 21.5 &&
       player.position.z > 0.2 &&
@@ -390,6 +406,14 @@ function frame(now) {
       player.position.z > 0.2 &&
       player.position.z < 5.85 &&
       player.groundY < 8.4;
+    const underBurlapCanopy =
+      player.groundY >= BURLAP_CANOPY.floorY - 0.45 &&
+      player.position.x > BURLAP_CANOPY.minX - 0.15 &&
+      player.position.x < BURLAP_CANOPY.maxX + 0.15 &&
+      player.position.z > BURLAP_CANOPY.minZ - 0.15 &&
+      player.position.z < BURLAP_CANOPY.maxZ + 0.15;
+    const onBurlapSeat =
+      player.seated && (currentSitSpot?.id === 'burlapCabinSeat' || currentSitSpot?.id === 'burlapSeaSeat');
     const underMidAwning =
       player.position.x > 18.6 &&
       player.position.x < 21.3 &&
@@ -398,15 +422,17 @@ function frame(now) {
       Math.abs(player.groundY - (world.refuge?.anchors?.midCenter?.y ?? 9.35)) < 0.6;
     const overheadKey = player.seated && currentSitSpot?.id === 'caveSeat'
       ? 'none'
-      : (player.seated && currentSitSpot?.id === 'glassSeat') || underGlassRoof
-        ? 'glass:1'
-        : (player.seated && currentSitSpot?.id === 'tinSeat') || underTinRoof
-          ? 'tin:1'
-          : underLowerLeaves
-            ? 'leaf:1'
-            : underMidAwning
-              ? 'leaf:0.72'
-              : 'none';
+      : onBurlapSeat || underBurlapCanopy
+        ? 'burlap:1'
+        : (player.seated && currentSitSpot?.id === 'glassSeat') || underGlassRoof
+          ? 'glass:1'
+          : (player.seated && currentSitSpot?.id === 'tinSeat') || underTinRoof
+            ? 'tin:1'
+            : underLowerLeaves
+              ? 'leaf:1'
+              : underMidAwning
+                ? 'leaf:0.72'
+                : 'none';
     if (overheadKey !== overheadAudioKey) {
       overheadAudioKey = overheadKey;
       const [type, amount] = overheadKey.split(':');
@@ -458,6 +484,9 @@ function frame(now) {
   if (camera.position.y < 5.4 && world?.lampAnchors?.coveEave) {
     rain.setLampPosition(world.lampAnchors.coveEave);
     rain.setSecondaryLampPosition?.(world.lampAnchors.cove);
+  } else if (camera.position.x > 14.0 && camera.position.y > 10.6 && world?.lampAnchors?.burlap) {
+    rain.setLampPosition(world.lampAnchors.burlap);
+    rain.setSecondaryLampPosition?.(world.lampAnchors.burlapCanopy);
   } else if (world?.lampAnchors?.porch) {
     rain.setLampPosition(world.lampAnchors.porch);
     rain.setSecondaryLampPosition?.(world.lampAnchors.eave);
@@ -636,6 +665,9 @@ function applyScene(def, { silent = true } = {}) {
   if (def.id === 'underdeck' && world.lampAnchors.coveEave) {
     rain.setLampPosition(world.lampAnchors.coveEave);
     rain.setSecondaryLampPosition?.(world.lampAnchors.cove);
+  } else if (def.id === 'burlap' && world.lampAnchors.burlap) {
+    rain.setLampPosition(world.lampAnchors.burlap);
+    rain.setSecondaryLampPosition?.(world.lampAnchors.burlapCanopy);
   } else {
     rain.setLampPosition(world.lampAnchors.porch);
     rain.setSecondaryLampPosition?.(world.lampAnchors.eave);
@@ -661,9 +693,16 @@ function applyScene(def, { silent = true } = {}) {
   player.addShake(0.02);
 
   underDeckAudioAmt = -1;
+  overheadAudioKey = '';
   if (audio) {
     audio.setScene(def.audio);
     audio.setUnderDeck?.(def.id === 'underdeck' ? 1 : 0);
+    if (def.id === 'burlap') {
+      overheadAudioKey = 'burlap:1';
+      audio.setOverhead?.({ type: 'burlap', amount: 1 });
+    } else {
+      audio.setOverhead?.({ type: 'none', amount: 0 });
+    }
   }
   if (audio?.ready) {
     syncWindowAudio();
@@ -995,17 +1034,19 @@ function sitAtRefuge(spot) {
   syncFov(seatFov);
   const isPavilion = spot.id === 'glassSeat' || spot.id === 'tinSeat';
   const isUnderDeck = spot.id === 'underDeckSeat';
+  const isBurlap = spot.id === 'burlapCabinSeat' || spot.id === 'burlapSeaSeat';
   post.setLensRain(
-    activeScene.post.lensRain * (spot.id === 'caveSeat' || isUnderDeck ? 0.08 : isPavilion ? 0.14 : 0.2)
+    activeScene.post.lensRain * (spot.id === 'caveSeat' || isUnderDeck || isBurlap ? 0.08 : isPavilion ? 0.14 : 0.2)
   );
   player.addShake(0.008);
   if (audio?.ready) {
     audio.woodCreak?.();
     audio.setScene({
       ...activeScene.audio,
-      inside: spot.id === 'caveSeat' ? 0.62 : isUnderDeck ? 0.0 : isPavilion ? 0.08 : 0.16,
-      roof: spot.id === 'caveSeat' ? 0.18 : isUnderDeck ? 0.0 : isPavilion ? 0.05 : 0.45,
-      umbrella: isPavilion || isUnderDeck ? 0.0 : Math.max(0.1, activeScene.audio.umbrella || 0),
+      inside: spot.id === 'caveSeat' ? 0.62 : isUnderDeck || isBurlap ? 0.0 : isPavilion ? 0.08 : 0.16,
+      roof: spot.id === 'caveSeat' ? 0.18 : isUnderDeck || isBurlap ? 0.0 : isPavilion ? 0.05 : 0.45,
+      umbrella: isPavilion || isUnderDeck || isBurlap ? 0.0 : Math.max(0.1, activeScene.audio.umbrella || 0),
+      sea: isBurlap ? 0.32 : activeScene.audio.sea,
     });
     if (spot.id === 'glassSeat') {
       overheadAudioKey = 'glass:1';
@@ -1014,6 +1055,10 @@ function sitAtRefuge(spot) {
     } else if (spot.id === 'tinSeat') {
       overheadAudioKey = 'tin:1';
       audio.setOverhead?.({ type: 'tin', amount: 1 });
+      audio.setPersonalUmbrellaExposure?.(0);
+    } else if (isBurlap) {
+      overheadAudioKey = 'burlap:1';
+      audio.setOverhead?.({ type: 'burlap', amount: 1 });
       audio.setPersonalUmbrellaExposure?.(0);
     } else if (isUnderDeck) {
       underDeckAudioAmt = 1;
@@ -1290,7 +1335,9 @@ function updatePrompt(now) {
     const onUpper =
       currentSitSpot?.id === 'glassSeat' ||
       currentSitSpot?.id === 'tinSeat' ||
-      currentSitSpot?.id === 'underDeckSeat';
+      currentSitSpot?.id === 'underDeckSeat' ||
+      currentSitSpot?.id === 'burlapCabinSeat' ||
+      currentSitSpot?.id === 'burlapSeaSeat';
     text = onUpper
       ? `<kbd>E</kbd> 起身 · <kbd>G</kbd> ${world.personalUmbrellaOpen ? '收小伞' : '撑小伞'}`
       : `<kbd>E</kbd> 起身 · <kbd>U</kbd> ${world.umbrellaOpen ? '收大伞' : '撑大伞'} · <kbd>G</kbd> ${world.personalUmbrellaOpen ? '收小伞' : '撑小伞'}`;
@@ -1527,7 +1574,7 @@ function bindGlobalInput() {
       else toggleFlashlight();
       return;
     }
-    if (/^[1-8]$/.test(k)) {
+    if (/^[1-9]$/.test(k)) {
       const id = SCENE_ORDER[Number(k) - 1];
       if (id) changeScene(id);
     }

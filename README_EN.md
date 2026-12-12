@@ -21,6 +21,10 @@ Step onto a weathered wooden stilt cabin over a dark ocean, walk across a swayin
 | :---: | :---: |
 | ![The Refuge](./preview/04-refuge.png) | ![Tidal Shelter](./preview/08-underdeck.png) |
 
+| Woven Canopy (Stilt Cabin Panorama) | Woven Canopy (Cliffside Sea View) |
+| :---: | :---: |
+| ![Woven Canopy Cabin View](./preview/09-burlap.png) | ![Woven Canopy Sea View](./preview/09b-burlap-sea.png) |
+
 | Porch Umbrella | After the Rain & Sleep Mixer (`P`) |
 | :---: | :---: |
 | ![Umbrella](./preview/05-umbrella.png) | ![Dawn & Mixer](./preview/07-mixer.png) |
@@ -29,7 +33,7 @@ Step onto a weathered wooden stilt cabin over a dark ocean, walk across a swayin
 
 ## Highlights
 
-- **8 Interactive Weather & Location Scenes** (`1`–`8`):
+- **9 Interactive Weather & Location Scenes** (`1`–`9`):
   1. **Arrival (`夜雨孤岛`)** — Weathered stilt cabin, warm porch lantern, stormy waves & distant pulsing coastal lighthouse.
   2. **Hearth (`炉火之内`)** — Crackling wood stove, rain-streaked glass windows (press `E` to push them open and let the storm in).
   3. **Under the Umbrella (`伞下听潮`)** — Seated beneath the big porch umbrella watching Gerstner swells and foam-washed skerries.
@@ -38,7 +42,9 @@ Step onto a weathered wooden stilt cabin over a dark ocean, walk across a swayin
   6. **The Refuge (`岩下叶棚`)** — Cross the swaying rope bridge to a 3-tier sea-cliff refuge with banana-leaf thatch, movable stools, wind chimes, and a dry candlelit cave.
   7. **Upper Terrace (`二楼听雨台`)** — Climb the exterior wooden staircase to an open second-floor deck featuring both a **Glass Skylight Pavilion** and a **Corrugated Tin Roof Pavilion**.
   8. **Tidal Shelter (`桩下沙湾`)** — Descend the coastal wooden staircase from the west deck gate down to a dry sandy beach beneath the stilt cabin, backed by protective basalt rocks and overlooking open rain-lashed sea waves.
+  9. **Woven Canopy (`麻布观雨台`)** — Walk straight out of the banana-leaf shelter along a widened boardwalk & staircase up to the expanded 2nd-floor boulder terrace with a stretched coarse burlap cloth canopy, low wooden railings, central tea table & warm lantern, and twin panoramic seats (one overlooking the entire lit stilt cabin, one facing the wide open stormy sea).
 - **Spatial Material-Aware Rain Acoustics**:
+  - **Woven Burlap Canopy Mix**: Real CC0 woven-cloth rain overhead (lead) + wet basalt boulder raindrop splatters (secondary) + quiet distant sea surf.
   - **Under-Deck Tidal Cove Mix**: Open-ocean & shallow shoreline water-splatter rain (lead) + overhead wooden deck planks + 4-tap diffused coastal basalt rock echo.
   - Distinct pure-broadband acoustics for cabin roof, glass skylight, corrugated tin, banana leaves, porch umbrella, handheld umbrella (`G`, gated by real 3D rain occlusion so it stays silent under roofs/indoors), and sea cave drips.
 - **Built for Sleep & Low-Power Background Listening**:
@@ -79,7 +85,7 @@ pnpm build:single   # Single-file offline bundle -> dist-single/index.html
 | `N` | Toggle Night Dim Mode |
 | `F` / `Shift+F` | Toggle Flashlight / Fullscreen |
 | `L` | Toggle cabin oil lamp |
-| `1` – `8` | Switch between the 8 scenes |
+| `1` – `9` | Switch between the 9 scenes |
 | `H` | Hide / show HUD |
 | `M` | Mute / unmute audio |
 | `Hold Alt` | Temporarily show cursor to click UI |
@@ -100,8 +106,8 @@ pnpm build && pnpm build:single
 ## Credits (CC0 1.0 Public Domain Assets)
 
 All 3D geometry, GLSL shaders, procedural textures, and core soundscapes are generated at runtime. A small set of CC0 1.0 field textures are inlined offline:
-- **BigSoundBank (CC0 1.0)**: Rain Under an Umbrella (`2679`, Pierre SIBANARCO), Rain on Plastic Tarpaulin (`1292`, Joseph SARDIN).
-- **Freesound (CC0 1.0)**: Rain Medium on Leaves Soft Splatty (`451154`, kyles), Heavy Rain on Skylight Window (`718977`, clement.bernardeau), Rain on Tin Shed Roof (`771981`, Sassaby), Rain on Tin Roof (`521773`, MrFossy).
+- **BigSoundBank (CC0 1.0)**: Rain Under an Umbrella (`2679`, Pierre SIBANARCO), Rain on Plastic Tarpaulin (`1292`, Joseph SARDIN), Rain on Stone/Concrete (`1289`, Joseph SARDIN).
+- **Freesound (CC0 1.0)**: Rain Medium on Leaves Soft Splatty (`451154`, kyles), Heavy Rain on Skylight Window (`718977`, clement.bernardeau), Rain on Tin Shed Roof (`771981`, Sassaby), Rain on Tin Roof (`521773`, MrFossy), Rain on Canvas Tent (`317452`, timsc).
 - **Poly Haven (CC0 1.0)**: Coastal Rock PBR detail maps (`coast_sand_rocks_02`, Rob Tuytel).
 
 ---
