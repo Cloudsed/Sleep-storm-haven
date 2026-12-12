@@ -191,6 +191,21 @@ export class StormAudio {
       eaveDrip: 1.0,
       rockEcho: 1.0,
     };
+    this._burlapProfile = {
+      cloth: 1.0,
+      rock: 1.0,
+      seaDuck: 1.0,
+    };
+    // Moored covered fishing raft & fine-sand reef cove acoustics:
+    // oilcloth canvas + stretched rain-awning tarp + close sea-surface rain.
+    this._raftAmount = 0;
+    this._raftProfile = {
+      canvas: 1.0,
+      tarp: 1.0,
+      seaRain: 1.0,
+      closeWater: 1.0,
+      coveEcho: 0.35,
+    };
 
     // Sleep-grade user soundscape mixer overrides (all neutral at default so
     // the spatial scene mix works out-of-the-box, while letting listeners
@@ -471,6 +486,45 @@ export class StormAudio {
     }
     if (Math.abs(next - this._underDeckAmount) < 1e-4 && !profChanged) return;
     this._underDeckAmount = next;
+    this._applyEnvironment(0.65);
+  }
+
+  /** Sculpt burlap-terrace spatial mix (cloth body, wet boulder rock drips, sea ducking). */
+  setBurlapProfile(profile = null) {
+    if (!profile || typeof profile !== 'object') return;
+    let changed = false;
+    const p = this._burlapProfile;
+    for (const k of ['cloth', 'rock', 'seaDuck']) {
+      if (profile[k] !== undefined && Number.isFinite(Number(profile[k]))) {
+        const v = clamp(Number(profile[k]), 0, 2.2);
+        if (Math.abs(v - p[k]) > 0.01) {
+          p[k] = v;
+          changed = true;
+        }
+      }
+    }
+    if (changed) this._applyEnvironment(0.5);
+  }
+
+  /** Moored fishing raft & fine-sand reef cove acoustics (canvas + rain-awning tarp + sea rain). */
+  setRaft(amount = 0, profile = null) {
+    const next = clamp01(Number(amount));
+    if (!Number.isFinite(next)) return;
+    let profChanged = false;
+    if (profile && typeof profile === 'object') {
+      const p = this._raftProfile;
+      for (const k of ['canvas', 'tarp', 'seaRain', 'closeWater', 'coveEcho']) {
+        if (profile[k] !== undefined && Number.isFinite(Number(profile[k]))) {
+          const v = clamp(Number(profile[k]), 0, 2.2);
+          if (Math.abs(v - p[k]) > 0.01) {
+            p[k] = v;
+            profChanged = true;
+          }
+        }
+      }
+    }
+    if (Math.abs(next - this._raftAmount) < 1e-4 && !profChanged) return;
+    this._raftAmount = next;
     this._applyEnvironment(0.65);
   }
 
@@ -1388,7 +1442,8 @@ export class StormAudio {
       this._burlapOverheadAmount(),
       this._bigCanopyAmount(),
       this._personalAmount(),
-      this._underDeckAmount
+      this._underDeckAmount,
+      this._raftAmount
     );
 
     // Droplet ticks riding on the rain. Kept sparse and delicate: rising-pitch
@@ -1487,11 +1542,12 @@ export class StormAudio {
     // + crisp wet-rock mineral raindrop ticks off the giant boulder right beside you.
     const burlapOverhead = this._burlapOverheadAmount();
     if (burlapOverhead > 0.05 && s.rain > 0.08) {
+      const bp = this._burlapProfile;
       const burlapLoad = (0.38 + 0.62 * s.rain) * (0.64 + 0.36 * s.storm);
-      if (rnd() < 0.16 + 0.38 * burlapOverhead * burlapLoad) {
+      if (rnd() < (0.16 + 0.38 * burlapOverhead * burlapLoad) * clamp(bp.cloth, 0.25, 1.8)) {
         this._burlapRoofImpact(rnd() < 0.18 + 0.14 * s.rain);
       }
-      if (rnd() < 0.10 + 0.24 * burlapOverhead * burlapLoad) {
+      if (rnd() < (0.10 + 0.24 * burlapOverhead * burlapLoad) * clamp(bp.rock, 0.25, 2.0)) {
         this._rockStoneDrip(0.55 + rnd() * 0.6);
       }
     }
@@ -1527,6 +1583,19 @@ export class StormAudio {
       }
       if (rnd() < (0.12 + 0.30 * deckLoad) * clamp(prof.eaveDrip, 0.2, 1.8)) {
         this._shorePuddleDrop(0.45 + rnd() * 0.65);
+      }
+    }
+
+    // Moored fishing raft & reef cove: taut canvas/awning raindrops + eave water splashes into the sea.
+    if (this._raftAmount > 0.15 && s.rain > 0.08) {
+      const rp = this._raftProfile;
+      const raftLoad = (0.36 + 0.64 * s.rain) * (0.64 + 0.36 * s.storm) * this._raftAmount;
+      const canopyWeight = clamp(0.55 * rp.canvas + 0.45 * rp.tarp, 0.25, 1.9);
+      if (rnd() < (0.15 + 0.36 * raftLoad) * canopyWeight) {
+        this._raftCanvasImpact(rnd() < 0.22 + 0.14 * s.rain);
+      }
+      if (rnd() < (0.12 + 0.28 * raftLoad) * clamp(rp.closeWater, 0.2, 1.9)) {
+        this._shorePuddleDrop(0.48 + rnd() * 0.62);
       }
     }
 
@@ -1674,7 +1743,8 @@ export class StormAudio {
     const tinAmt = this._tinOverheadAmount();
     const burlapAmt = this._burlapOverheadAmount();
     const underDeck = clamp01(this._underDeckAmount);
-    const canopyRoofMute = clamp01(Math.max(leafActivity, glassAmt, tinAmt, burlapAmt, underDeck));
+    const raftAmt = clamp01(this._raftAmount);
+    const canopyRoofMute = clamp01(Math.max(leafActivity, glassAmt, tinAmt, burlapAmt, underDeck, raftAmt));
     const anyCanopy = clamp01(Math.max(canopyRoofMute, bigCanopy, personal));
     const bridgeAmt = clamp01(this._bridgeAmbience);
     const bridgeFlowDuck = clamp01(Math.max(personal, bridgeAmt));
@@ -1693,9 +1763,10 @@ export class StormAudio {
     const personalCut = openCutoff * Math.pow(0.26, personal);
     const overheadCut = openCutoff * Math.pow(0.20, overheadAmount);
     const underDeckCut = openCutoff * Math.pow(0.58, underDeck);
+    const raftCut = openCutoff * Math.pow(0.46, raftAmt);
     set(
       n.outsideFilter.frequency,
-      Math.min(insideCut, caveCut, bigCut, personalCut, overheadCut, underDeckCut)
+      Math.min(insideCut, caveCut, bigCut, personalCut, overheadCut, underDeckCut, raftCut)
     );
     setGain(
       n.outsideBus,
@@ -1704,13 +1775,14 @@ export class StormAudio {
         (1 - 0.18 * bigCanopy) *
         (1 - 0.28 * personal) *
         (1 - 0.26 * overheadAmount) *
-        (1 - 0.18 * underDeck)
+        (1 - 0.18 * underDeck) *
+        (1 - 0.20 * raftAmt)
     );
 
     // --- reverb wet balance --------------------------------------------------
     setGain(
       n.reverbReturn,
-      (0.14 + 0.48 * s.reverb + 0.08 * storm + 0.30 * cave + 0.24 * underDeck) * revMul
+      (0.14 + 0.48 * s.reverb + 0.08 * storm + 0.30 * cave + 0.24 * underDeck + 0.16 * raftAmt) * revMul
     );
 
     // --- rain: silky far curtain / dense mid / water-surface shimmer / deck ---
@@ -1752,6 +1824,8 @@ export class StormAudio {
     // High on the rope bridge, inside the cliff cave, or sheltered high on the
     // boulder burlap terrace, soften roaring surf & foam so the sea stays quiet.
     const seaBase = sea * seaWindMul;
+    const bp = this._burlapProfile;
+    const burlapSeaDuck = clamp(bp.seaDuck, 0, 1.2);
     setGain(
       n.seaGain,
       0.78 *
@@ -1760,7 +1834,7 @@ export class StormAudio {
         (1 - 0.50 * bridgeFlowDuck) *
         (1 - 0.38 * cave) *
         (1 - 0.30 * underDeck) *
-        (1 - 0.62 * burlapAmt)
+        clamp(1 - 0.62 * burlapAmt * burlapSeaDuck, 0.15, 1.0)
     );
     setGain(
       n.seaFoamGain,
@@ -1770,7 +1844,7 @@ export class StormAudio {
         (1 - 0.75 * bridgeFlowDuck) *
         (1 - 0.50 * cave) *
         (1 - 0.22 * underDeck) *
-        (1 - 0.72 * burlapAmt)
+        clamp(1 - 0.72 * burlapAmt * burlapSeaDuck, 0.12, 1.0)
     );
 
     // --- rain drumming on the wooden cabin roof (rich, warm, womb-like indoors) ---
@@ -1860,9 +1934,13 @@ export class StormAudio {
 
     // CC0 real canopy recordings: elevated into a rich, natural acoustic bed
     // beneath the procedural impacts, filtered smoothly for sleep comfort.
+    const rp = this._raftProfile;
     const cc0Scale = (0.42 + 0.58 * rain) * rainMul * surfMul;
     setGain(n.sampleUmbrellaBus, Math.max(0.46 * bigCanopy, 0.78 * personal) * cc0Scale);
-    setGain(n.sampleTarpBus, 0.42 * this._tarpOverheadAmount() * cc0Scale);
+    setGain(
+      n.sampleTarpBus,
+      Math.max(0.42 * this._tarpOverheadAmount(), 0.62 * raftAmt * rp.tarp) * cc0Scale
+    );
     setGain(
       n.sampleTentBus,
       1.20 * (tarpRoof ? 0 : Math.max(this._leafOverheadAmount(), shelterBase * (1 - cave))) * cc0Scale
@@ -1888,24 +1966,45 @@ export class StormAudio {
     // Real CC0 canvas/woven-cloth rain recording leads overhead with tactile coarse-weave
     // body, accompanied by real CC0 rain-on-stone drips off the giant boulder beside you
     // while the distant sea stays gentle and low.
-    setGain(n.burlapRoofBus, 0.42 * burlapAmt * surfMul);
+    setGain(n.burlapRoofBus, 0.42 * burlapAmt * surfMul * bp.cloth);
     setGain(n.burlapPatterGain, 0.54 * pavLoad);
-    setGain(n.burlapImpactBus, 0.72 * burlapAmt * rainMul * surfMul);
-    setGain(n.sampleBurlapBus, 1.26 * burlapAmt * cc0Scale);
-    setGain(n.sampleRockBus, 0.60 * burlapAmt * cc0Scale);
-    setGain(n.rockDripImpactBus, 0.58 * burlapAmt * rainMul * surfMul);
+    setGain(n.burlapImpactBus, 0.72 * burlapAmt * rainMul * surfMul * bp.cloth);
+    setGain(
+      n.sampleBurlapBus,
+      Math.max(1.26 * burlapAmt * bp.cloth, 0.78 * raftAmt * rp.canvas) * cc0Scale
+    );
+    setGain(n.sampleRockBus, 0.60 * burlapAmt * cc0Scale * bp.rock);
+    setGain(n.rockDripImpactBus, 0.58 * burlapAmt * rainMul * surfMul * bp.rock);
 
-    // --- Under-deck sandy cove: rain hitting open sea & shallow shore (primary hero)
-    // + overhead wooden deck planks + diffused coastal rock-alcove echo behind you ---
+    // --- Under-deck sandy cove & Moored Fishing Raft Cove: sea-surface rain +
+    // close shallow water splatter + raft oilcloth canvas/awning canopy ---
     const coveRain = (0.40 + 0.60 * rain) * (0.72 + 0.28 * storm) * rainMul;
     const up = this._underDeckProfile;
     const seaScale = Math.max(0.85, surfMul * 0.92);
-    setGain(n.seaRainBus, 0.92 * underDeck * coveRain * seaScale * up.seaWide);
-    setGain(n.shoreWaterRainBus, 0.78 * underDeck * coveRain * seaScale * up.seaClose);
-    setGain(n.shoreSplashImpactBus, 0.58 * underDeck * rainMul * seaScale * up.eaveDrip);
+    setGain(
+      n.seaRainBus,
+      Math.max(0.92 * underDeck * up.seaWide, 0.64 * raftAmt * rp.seaRain) * coveRain * seaScale
+    );
+    setGain(
+      n.shoreWaterRainBus,
+      Math.max(0.78 * underDeck * up.seaClose, 0.56 * raftAmt * rp.closeWater) * coveRain * seaScale
+    );
+    setGain(
+      n.shoreSplashImpactBus,
+      Math.max(0.58 * underDeck * up.eaveDrip, 0.42 * raftAmt * rp.closeWater) * rainMul * seaScale
+    );
     setGain(n.deckPlankBus, 0.58 * underDeck * coveRain * surfMul * up.woodOverhead);
     setGain(n.deckPlankImpactBus, 0.66 * underDeck * rainMul * surfMul * up.woodOverhead);
-    setGain(n.rockEchoGain, 0.30 * underDeck * revMul * up.rockEcho);
+    setGain(
+      n.rockEchoGain,
+      Math.max(0.30 * underDeck * up.rockEcho, 0.18 * raftAmt * rp.coveEcho) * revMul
+    );
+
+    // Raft taut oilcloth-canvas + rain-awning procedural body & broadband impacts
+    const raftCanopyWeight = 0.55 * rp.canvas + 0.45 * rp.tarp;
+    setGain(n.raftCanopyBus, 0.30 * raftAmt * surfMul * raftCanopyWeight);
+    setGain(n.raftCanopyPatterGain, 0.56 * pavLoad);
+    setGain(n.raftCanopyImpactBus, 0.52 * raftAmt * rainMul * surfMul * raftCanopyWeight);
   }
 
   /**
@@ -2860,6 +2959,8 @@ export class StormAudio {
     const sampleBurlapBus = gain(0);
     const sampleRockBus = gain(0);
     const rockDripImpactBus = gain(0);
+    const raftCanopyBus = gain(0);
+    const raftCanopyImpactBus = gain(0);
     const seaRainBus = gain(0);
     const shoreWaterRainBus = gain(0);
     const shoreSplashImpactBus = gain(0);
@@ -2961,6 +3062,8 @@ export class StormAudio {
     sampleBurlapBus.connect(mix);
     sampleRockBus.connect(mix);
     rockDripImpactBus.connect(mix);
+    raftCanopyBus.connect(mix);
+    raftCanopyImpactBus.connect(mix);
     seaRainBus.connect(mix);
     shoreWaterRainBus.connect(mix);
     shoreSplashImpactBus.connect(mix);
@@ -3084,6 +3187,8 @@ export class StormAudio {
     send(sampleBurlapBus, 0.10);
     send(sampleRockBus, 0.18);
     send(rockDripImpactBus, 0.22);
+    send(raftCanopyBus, 0.12);
+    send(raftCanopyImpactBus, 0.14);
     send(windowClosedBus, 0.12);
     send(windowOpenBus, 0.16);
     send(windowDetailBus, 0.1);
@@ -3305,9 +3410,15 @@ export class StormAudio {
     const sampleUmbrellaLP = filter('lowpass', 4800, 0.55);
     sampleUmbrellaHP.connect(sampleUmbrellaLP);
     sampleUmbrellaLP.connect(sampleUmbrellaBus);
-    const sampleTarpHP = filter('highpass', 140, 0.6);
-    const sampleTarpLP = filter('lowpass', 4600, 0.55);
-    sampleTarpHP.connect(sampleTarpLP);
+    const sampleTarpHP = filter('highpass', 155, 0.6);
+    const sampleTarpBody = filter('peaking', 480, 0.75);
+    sampleTarpBody.gain.value = 1.8;
+    const sampleTarpSnap = filter('peaking', 2100, 0.85);
+    sampleTarpSnap.gain.value = 1.6;
+    const sampleTarpLP = filter('lowpass', 5600, 0.55);
+    sampleTarpHP.connect(sampleTarpBody);
+    sampleTarpBody.connect(sampleTarpSnap);
+    sampleTarpSnap.connect(sampleTarpLP);
     sampleTarpLP.connect(sampleTarpBus);
     const sampleTentHP = filter('highpass', 300, 0.707);
     const sampleTentHP2 = filter('highpass', 240, 0.707);
@@ -3359,6 +3470,26 @@ export class StormAudio {
     burlapPatterBody.connect(burlapPatterLP);
     burlapPatterLP.connect(burlapPatterGain);
     burlapPatterGain.connect(burlapRoofBus);
+
+    // ----------------------------------------- reef cove fishing raft canopy
+    // Taut oilcloth-canvas & rain-awning patter supporting real CC0 canvas + tarp
+    // field recordings (warm membrane mid-body + crisp stretched awning patters).
+    const raftPatterHP = filter('highpass', 210, 0.6);
+    const raftPatterBody = filter('peaking', 460, 0.8);
+    raftPatterBody.gain.value = 2.1;
+    const raftPatterSnap = filter('peaking', 1950, 0.9);
+    raftPatterSnap.gain.value = 1.5;
+    const raftPatterLP = filter('lowpass', 4800, 0.55);
+    const raftCanopyPatterGain = gain(0);
+    const raftPatterA = startLoop(b.rainPatter, 0.94, 0.19);
+    const raftPatterB = startLoop(b.rainPatter, 1.032, 0.66);
+    raftPatterA.connect(raftPatterHP);
+    raftPatterB.connect(raftPatterHP);
+    raftPatterHP.connect(raftPatterBody);
+    raftPatterBody.connect(raftPatterSnap);
+    raftPatterSnap.connect(raftPatterLP);
+    raftPatterLP.connect(raftCanopyPatterGain);
+    raftCanopyPatterGain.connect(raftCanopyBus);
 
     // ----------------------------------------- 2nd floor: glass skylight roof
     // Clean high-frequency rigid-glass raindrop patter supporting the real CC0
@@ -3670,6 +3801,8 @@ export class StormAudio {
       [tinPatterB.playbackRate, 0.0039],
       [burlapPatterA.playbackRate, 0.0036],
       [burlapPatterB.playbackRate, 0.0034],
+      [raftPatterA.playbackRate, 0.0037],
+      [raftPatterB.playbackRate, 0.0035],
       [seaRainA.playbackRate, 0.0038],
       [seaRainB.playbackRate, 0.0042],
       [shoreRainA.playbackRate, 0.0039],
@@ -3771,6 +3904,9 @@ export class StormAudio {
       sampleRockHP,
       sampleRockLP,
       rockDripImpactBus,
+      raftCanopyBus,
+      raftCanopyImpactBus,
+      raftCanopyPatterGain,
       seaRainBus,
       shoreWaterRainBus,
       shoreSplashImpactBus,
@@ -4823,6 +4959,66 @@ export class StormAudio {
     hit.stop(now + hDur + 0.015);
     nodes.push(hit, hp, bp, hg);
     sources.push(hit);
+
+    this._onAllEnded(sources, nodes);
+  }
+
+  /**
+   * Moored fishing raft stretched oilcloth-canvas & rain-awning impact:
+   * 100% broadband taut-membrane thud (190–640 Hz) + crisp awning contact
+   * patter (1.35–3.8 kHz). Zero sine oscillators, zero hollow booming.
+   */
+  _raftCanvasImpact(heavy = false) {
+    const ctx = this._ctx;
+    if (!ctx || !this._ready || this._disposed) return;
+    const amt = clamp01(this._raftAmount);
+    if (amt <= 0.05) return;
+    const now = ctx.currentTime + rand(0.004, 0.022);
+    const panner = this._panner(rand(-0.62, 0.62));
+    const bus = this._nodes && this._nodes.raftCanopyImpactBus;
+    if (!panner || !bus) return;
+    panner.connect(bus);
+    const send = this._gain(heavy ? 0.14 : 0.09);
+    panner.connect(send);
+    send.connect(this._nodes.reverbSend);
+    const nodes = [panner, send];
+    const sources = [];
+
+    // 1) Taut weathered oilcloth-canvas membrane body (190–640 Hz)
+    const body = ctx.createBufferSource();
+    body.buffer = this._buffers.pink;
+    body.playbackRate.value = rand(0.72, 1.08);
+    const bodyBP = this._filter('bandpass', heavy ? rand(195, 360) : rand(330, 620), rand(0.85, 1.4));
+    const bodyG = this._gain(0.0001);
+    const bodyDur = heavy ? rand(0.028, 0.058) : rand(0.015, 0.034);
+    bodyG.gain.setValueAtTime(0.0001, now);
+    bodyG.gain.linearRampToValueAtTime((heavy ? rand(0.026, 0.048) : rand(0.013, 0.026)) * amt, now + 0.0020);
+    bodyG.gain.exponentialRampToValueAtTime(0.0001, now + bodyDur);
+    body.connect(bodyBP);
+    bodyBP.connect(bodyG);
+    bodyG.connect(panner);
+    body.start(now, rand(0, 6));
+    body.stop(now + bodyDur + 0.015);
+    nodes.push(body, bodyBP, bodyG);
+    sources.push(body);
+
+    // 2) Crisp taut rain-awning surface snap (1.35–3.8 kHz)
+    const snap = ctx.createBufferSource();
+    snap.buffer = this._buffers.white;
+    snap.playbackRate.value = rand(1.05, 1.65);
+    const snapBP = this._filter('bandpass', heavy ? rand(1350, 2400) : rand(1950, 3800), rand(1.0, 1.85));
+    const snapG = this._gain(0.0001);
+    const snapDur = heavy ? rand(0.014, 0.028) : rand(0.007, 0.017);
+    snapG.gain.setValueAtTime(0.0001, now);
+    snapG.gain.linearRampToValueAtTime((heavy ? rand(0.018, 0.034) : rand(0.009, 0.019)) * amt, now + 0.0012);
+    snapG.gain.exponentialRampToValueAtTime(0.0001, now + snapDur);
+    snap.connect(snapBP);
+    snapBP.connect(snapG);
+    snapG.connect(panner);
+    snap.start(now, rand(0, 6));
+    snap.stop(now + snapDur + 0.015);
+    nodes.push(snap, snapBP, snapG);
+    sources.push(snap);
 
     this._onAllEnded(sources, nodes);
   }

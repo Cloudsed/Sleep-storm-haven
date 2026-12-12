@@ -181,6 +181,96 @@ export const BURLAP_CANOPY = {
   },
 };
 
+// Coastal 2-flight driftwood staircase descending from the banana-leaf refuge
+// boardwalk down to the sheltered fine-sand cove & hand-lashed covered raft.
+export const STAIRS_REFUGE_COVE = {
+  gateMinZ: 5.55,
+  gateMaxZ: 6.75,
+  upperMinX: 14.08,
+  upperMaxX: 15.16,
+  upperStartZ: 6.65,
+  upperEndZ: 9.55,
+  midY: 4.35,
+  midMinX: 14.05,
+  midMaxX: 15.55,
+  midMinZ: 9.45,
+  midMaxZ: 10.55,
+  lowerMinZ: 9.48,
+  lowerMaxZ: 10.48,
+  lowerStartX: 15.48,
+  lowerEndX: 18.42,
+};
+
+export const REFUGE_RAFT_COVE = {
+  floorY: 1.24,
+  shoreLamp: { x: 15.95, y: 1.88, z: 9.75 },
+  mooringRock: { x: 14.95, y: 0.52, z: 9.35 },
+  raft: {
+    x: 12.65,
+    baseY: 0.24,
+    deckY: 0.42,
+    z: 10.45,
+    minX: 11.38,
+    maxX: 13.92,
+    minZ: 8.78,
+    maxZ: 12.12,
+    eaveY: 2.66,
+    ridgeY: 3.04,
+    lamp: { x: 12.58, y: 2.18, z: 10.82 },
+  },
+  coveSeat: {
+    x: 16.15,
+    z: 11.45,
+    eye: [16.15, 2.15, 11.45],
+    look: [12.25, 1.52, 10.25],
+    fov: 84,
+    stand: [17.05, 1.24, 9.75],
+  },
+  raftSeaSeat: {
+    x: 12.72,
+    z: 9.56,
+    eye: [12.72, 1.48, 9.56],
+    look: [11.65, 1.55, 32.0],
+    fov: 86,
+    stand: [13.25, 0.42, 10.35],
+  },
+  raftCabinSeat: {
+    x: 12.22,
+    z: 11.12,
+    eye: [12.22, 1.52, 11.12],
+    look: [0.0, 7.6, 0.8],
+    fov: 84,
+    stand: [13.05, 0.42, 10.35],
+  },
+};
+
+/**
+ * Smooth fine-sand cove heightfield tucked beneath the banana-leaf refuge ledge.
+ * Flat dry pale-gold fine sand (y = 1.24 m) under the overhanging rock slab
+ * (x = 16.0..19.5, z = 6.0..10.2), sloping organically southwest into wet tidal
+ * sand & shallow reef water (y <= 0) where the hand-lashed fishing raft floats.
+ */
+export function refugeSandHeightAt(x, z) {
+  const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+  // Distance outside the dry sheltered pad under the banana-leaf refuge overhang
+  const dxWest = Math.max(0, 16.35 - x);
+  const dxEast = Math.max(0, x - 19.65);
+  const dzSouth = Math.max(0, z - 9.85);
+  const dzNorth = Math.max(0, 5.75 - z);
+  const dOut = Math.hypot(dxWest * 1.05 + dxEast * 0.9, dzSouth * 0.95 + dzNorth * 1.15);
+  const u = dOut / 3.25;
+  let y = 1.24 - 1.38 * ((Math.sqrt(u * u + 0.015) - 0.122) / 0.89);
+  if (u > 1) {
+    y -= (u - 1) * (u - 1) * 0.72;
+  }
+  // Keep a gentle sandy shore lip right at the gangplank landing (x ≈ 15.2..16.2, z ≈ 9.2..10.1)
+  const plankPad =
+    clamp01(1 - Math.abs(x - 15.65) / 1.35) *
+    clamp01(1 - Math.abs(z - 9.45) / 1.15);
+  y = Math.max(y, 0.78 * plankPad - 0.1 * (1 - plankPad));
+  return y;
+}
+
 export const DOOR = {
   minX: -2.03,
   maxX: -0.76,
@@ -310,6 +400,57 @@ export const WALK_AREAS = [
   // Expanded 2nd-floor boulder viewing terrace extending all the way north to the giant boulder face.
   { minX: 16.3, maxX: 20.92, minZ: 6.08, maxZ: 9.42, groundY: TOP_Y, tag: 'topTerrace' },
   { minX: 16.3, maxX: 20.05, minZ: 9.4, maxZ: 11.1, groundY: TOP_Y, tag: 'topTerraceSouth' },
+  // Walkable 2-flight driftwood staircase from banana-leaf refuge boardwalk down to the fine-sand raft cove.
+  {
+    minX: STAIRS_REFUGE_COVE.upperMinX + 0.04, maxX: 15.42,
+    minZ: STAIRS_REFUGE_COVE.gateMinZ + 0.04, maxZ: STAIRS_REFUGE_COVE.gateMaxZ - 0.04,
+    groundY: GROUND_Y, tag: 'refugeCoveStairGate',
+  },
+  {
+    minX: STAIRS_REFUGE_COVE.upperMinX + 0.04, maxX: STAIRS_REFUGE_COVE.upperMaxX - 0.04,
+    minZ: STAIRS_REFUGE_COVE.upperStartZ - 0.08, maxZ: STAIRS_REFUGE_COVE.upperEndZ + 0.08,
+    ground: (x, z) =>
+      lerpY(
+        GROUND_Y,
+        STAIRS_REFUGE_COVE.midY,
+        (z - STAIRS_REFUGE_COVE.upperStartZ) / (STAIRS_REFUGE_COVE.upperEndZ - STAIRS_REFUGE_COVE.upperStartZ)
+      ),
+    tag: 'refugeCoveStairUpper',
+  },
+  {
+    minX: STAIRS_REFUGE_COVE.midMinX + 0.04, maxX: STAIRS_REFUGE_COVE.midMaxX - 0.04,
+    minZ: STAIRS_REFUGE_COVE.midMinZ + 0.04, maxZ: STAIRS_REFUGE_COVE.midMaxZ - 0.04,
+    groundY: STAIRS_REFUGE_COVE.midY, tag: 'refugeCoveMidLanding',
+  },
+  {
+    minX: STAIRS_REFUGE_COVE.lowerStartX - 0.08, maxX: STAIRS_REFUGE_COVE.lowerEndX + 0.12,
+    minZ: STAIRS_REFUGE_COVE.lowerMinZ + 0.04, maxZ: STAIRS_REFUGE_COVE.lowerMaxZ - 0.04,
+    ground: (x) =>
+      lerpY(
+        STAIRS_REFUGE_COVE.midY,
+        REFUGE_RAFT_COVE.floorY,
+        (x - STAIRS_REFUGE_COVE.lowerStartX) / (STAIRS_REFUGE_COVE.lowerEndX - STAIRS_REFUGE_COVE.lowerStartX)
+      ),
+    tag: 'refugeCoveStairLower',
+  },
+  // Dry & wet fine-sand cove underneath the banana-leaf refuge ledge.
+  {
+    minX: 14.95, maxX: 19.65, minZ: 5.85, maxZ: 11.85,
+    ground: (x, z) => Math.max(0.28, refugeSandHeightAt(x, z)),
+    tag: 'refugeSandCove',
+  },
+  // Wooden boarding gangplank from the fine-sand shore directly onto the moored raft deck.
+  {
+    minX: 13.75, maxX: 15.65, minZ: 9.15, maxZ: 10.55,
+    ground: (x) => lerpY(REFUGE_RAFT_COVE.raft.deckY, 0.96, (x - 13.85) / 1.65),
+    tag: 'raftGangplank',
+  },
+  // Walkable hand-lashed covered fishing raft deck.
+  {
+    minX: REFUGE_RAFT_COVE.raft.minX + 0.22, maxX: REFUGE_RAFT_COVE.raft.maxX - 0.22,
+    minZ: REFUGE_RAFT_COVE.raft.minZ + 0.22, maxZ: REFUGE_RAFT_COVE.raft.maxZ - 0.22,
+    groundY: REFUGE_RAFT_COVE.raft.deckY, tag: 'raftDeck',
+  },
 ];
 
 /**

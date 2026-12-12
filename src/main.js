@@ -26,6 +26,7 @@ import {
   GLASS_CANOPY,
   TIN_CANOPY,
   BURLAP_CANOPY,
+  REFUGE_RAFT_COVE,
   BEACH_COVE,
   WINDOWS,
   STOVE_LIGHT,
@@ -80,6 +81,7 @@ let shelterAudioOn = -1;
 let insideAudioAmt = -1;
 let caveAudioAmt = -1;
 let underDeckAudioAmt = -1;
+let raftAudioAmt = -1;
 let canopyAudioAmt = -1;
 let overheadAudioKey = '';
 let dimMode = false;
@@ -190,6 +192,20 @@ function computeRainExposure(x, y, z) {
     z > DECK.minZ - 0.08 &&
     z < DECK.maxZ + 0.08
   ) {
+    return 0;
+  }
+  // 9) Moored fishing raft oilcloth canvas rain canopy.
+  if (
+    y < REFUGE_RAFT_COVE.raft.ridgeY + 0.1 &&
+    x > REFUGE_RAFT_COVE.raft.minX - 0.08 &&
+    x < REFUGE_RAFT_COVE.raft.maxX + 0.08 &&
+    z > REFUGE_RAFT_COVE.raft.minZ - 0.12 &&
+    z < REFUGE_RAFT_COVE.raft.maxZ + 0.12
+  ) {
+    return 0;
+  }
+  // 10) Dry fine-sand cove underneath the overhanging banana-leaf refuge rock slab.
+  if (y < 5.5 && x > 15.55 && x < 21.0 && z > 4.8 && z < 9.65) {
     return 0;
   }
   return 1;
@@ -303,6 +319,7 @@ function frame(now) {
       setBridge?.call(audio, onBridge ? 0.62 : 0);
     }
     const inShelter =
+      player.groundY >= 6.4 &&
       player.groundY < 8.8 &&
       player.position.x > 14.7 &&
       player.position.x < 21.5 &&
@@ -369,6 +386,36 @@ function frame(now) {
         eaveDrip: 0.85 + 0.48 * shoreT * (1 - 0.4 * Math.max(0, shoreT - 0.7)),
         rockEcho: 0.45 + 0.75 * rockT,
       });
+    }
+    // Moored fishing raft & fine-sand reef cove acoustics (canvas + rain-awning tarp + sea rain).
+    let raftTarget = 0;
+    const onRefugeRaftZone =
+      player.groundY < 4.6 &&
+      player.position.x > 10.6 &&
+      player.position.x < 20.4 &&
+      player.position.z > 5.0 &&
+      player.position.z < 13.6;
+    if (onRefugeRaftZone) {
+      raftTarget = player.groundY <= 2.4 ? 1.0 : clamp(1.0 - (player.groundY - 2.4) / 2.2, 0.25, 1.0);
+    }
+    const onRaftDeck =
+      player.seated && (currentSitSpot?.id === 'raftSeaSeat' || currentSitSpot?.id === 'raftCabinSeat')
+        ? 1
+        : player.position.x < 14.4 && player.groundY < 1.0
+          ? 1
+          : 0;
+    if (Math.abs(raftTarget - raftAudioAmt) > 0.02 || (raftTarget > 0.05 && frameCount % 12 === 0)) {
+      raftAudioAmt = raftTarget;
+      if (currentSitSpot?.id === 'refugeCoveSeat' || (!onRaftDeck && onRefugeRaftZone)) {
+        // Under banana-leaf house beside moored raft: hero canvas rain + overhanging rock cove depth
+        audio.setRaft?.(raftTarget, { canvas: 1.48, tarp: 0.96, seaRain: 0.76, closeWater: 0.72, coveEcho: 0.92 });
+      } else if (currentSitSpot?.id === 'raftCabinSeat') {
+        // Seated inside raft looking back at original stilt cabin: cozy awning + calm bay water rain
+        audio.setRaft?.(raftTarget, { canvas: 1.32, tarp: 1.14, seaRain: 0.98, closeWater: 0.94, coveEcho: 0.28 });
+      } else {
+        // Seated inside raft facing open reefs & stormy sea: overhead canvas/tarp + wide sea rain
+        audio.setRaft?.(raftTarget, { canvas: 1.24, tarp: 1.38, seaRain: 1.28, closeWater: 1.22, coveEcho: 0.18 });
+      }
     }
     const bigCanopy =
       !onUpperFloor &&
@@ -481,7 +528,10 @@ function frame(now) {
     flashTarget.updateMatrixWorld();
   }
 
-  if (camera.position.y < 5.4 && world?.lampAnchors?.coveEave) {
+  if (camera.position.x > 10.2 && camera.position.y < 5.4 && world?.lampAnchors?.raft) {
+    rain.setLampPosition(world.lampAnchors.raft);
+    rain.setSecondaryLampPosition?.(world.lampAnchors.refugeShore);
+  } else if (camera.position.y < 5.4 && world?.lampAnchors?.coveEave) {
     rain.setLampPosition(world.lampAnchors.coveEave);
     rain.setSecondaryLampPosition?.(world.lampAnchors.cove);
   } else if (camera.position.x > 14.0 && camera.position.y > 10.6 && world?.lampAnchors?.burlap) {
@@ -662,7 +712,10 @@ function applyScene(def, { silent = true } = {}) {
   ocean.targetStorm = w.storm;
   rain.setPalette({ ...def.rain, rain: w.rain });
   rain.targetRain = w.rain;
-  if (def.id === 'underdeck' && world.lampAnchors.coveEave) {
+  if (def.id === 'raft' && world.lampAnchors.raft) {
+    rain.setLampPosition(world.lampAnchors.raft);
+    rain.setSecondaryLampPosition?.(world.lampAnchors.refugeShore);
+  } else if (def.id === 'underdeck' && world.lampAnchors.coveEave) {
     rain.setLampPosition(world.lampAnchors.coveEave);
     rain.setSecondaryLampPosition?.(world.lampAnchors.cove);
   } else if (def.id === 'burlap' && world.lampAnchors.burlap) {
@@ -693,10 +746,12 @@ function applyScene(def, { silent = true } = {}) {
   player.addShake(0.02);
 
   underDeckAudioAmt = -1;
+  raftAudioAmt = -1;
   overheadAudioKey = '';
   if (audio) {
     audio.setScene(def.audio);
     audio.setUnderDeck?.(def.id === 'underdeck' ? 1 : 0);
+    audio.setRaft?.(def.id === 'raft' ? 1 : 0);
     if (def.id === 'burlap') {
       overheadAudioKey = 'burlap:1';
       audio.setOverhead?.({ type: 'burlap', amount: 1 });
@@ -1035,18 +1090,19 @@ function sitAtRefuge(spot) {
   const isPavilion = spot.id === 'glassSeat' || spot.id === 'tinSeat';
   const isUnderDeck = spot.id === 'underDeckSeat';
   const isBurlap = spot.id === 'burlapCabinSeat' || spot.id === 'burlapSeaSeat';
+  const isRaftCove = spot.id === 'refugeCoveSeat' || spot.id === 'raftSeaSeat' || spot.id === 'raftCabinSeat';
   post.setLensRain(
-    activeScene.post.lensRain * (spot.id === 'caveSeat' || isUnderDeck || isBurlap ? 0.08 : isPavilion ? 0.14 : 0.2)
+    activeScene.post.lensRain * (spot.id === 'caveSeat' || isUnderDeck || isBurlap || isRaftCove ? 0.08 : isPavilion ? 0.14 : 0.2)
   );
   player.addShake(0.008);
   if (audio?.ready) {
     audio.woodCreak?.();
     audio.setScene({
       ...activeScene.audio,
-      inside: spot.id === 'caveSeat' ? 0.62 : isUnderDeck || isBurlap ? 0.0 : isPavilion ? 0.08 : 0.16,
-      roof: spot.id === 'caveSeat' ? 0.18 : isUnderDeck || isBurlap ? 0.0 : isPavilion ? 0.05 : 0.45,
-      umbrella: isPavilion || isUnderDeck || isBurlap ? 0.0 : Math.max(0.1, activeScene.audio.umbrella || 0),
-      sea: isBurlap ? 0.32 : activeScene.audio.sea,
+      inside: spot.id === 'caveSeat' ? 0.62 : isUnderDeck || isBurlap || isRaftCove ? 0.0 : isPavilion ? 0.08 : 0.16,
+      roof: spot.id === 'caveSeat' ? 0.18 : isUnderDeck || isBurlap || isRaftCove ? 0.0 : isPavilion ? 0.05 : 0.45,
+      umbrella: isPavilion || isUnderDeck || isBurlap || isRaftCove ? 0.0 : Math.max(0.1, activeScene.audio.umbrella || 0),
+      sea: isBurlap ? 0.32 : isRaftCove ? 0.62 : activeScene.audio.sea,
     });
     if (spot.id === 'glassSeat') {
       overheadAudioKey = 'glass:1';
@@ -1059,6 +1115,16 @@ function sitAtRefuge(spot) {
     } else if (isBurlap) {
       overheadAudioKey = 'burlap:1';
       audio.setOverhead?.({ type: 'burlap', amount: 1 });
+      audio.setPersonalUmbrellaExposure?.(0);
+    } else if (isRaftCove) {
+      raftAudioAmt = 1;
+      const prof =
+        spot.id === 'refugeCoveSeat'
+          ? { canvas: 1.48, tarp: 0.96, seaRain: 0.76, closeWater: 0.72, coveEcho: 0.92 }
+          : spot.id === 'raftCabinSeat'
+            ? { canvas: 1.32, tarp: 1.14, seaRain: 0.98, closeWater: 0.94, coveEcho: 0.28 }
+            : { canvas: 1.24, tarp: 1.38, seaRain: 1.28, closeWater: 1.22, coveEcho: 0.18 };
+      audio.setRaft?.(1, prof);
       audio.setPersonalUmbrellaExposure?.(0);
     } else if (isUnderDeck) {
       underDeckAudioAmt = 1;
@@ -1337,7 +1403,10 @@ function updatePrompt(now) {
       currentSitSpot?.id === 'tinSeat' ||
       currentSitSpot?.id === 'underDeckSeat' ||
       currentSitSpot?.id === 'burlapCabinSeat' ||
-      currentSitSpot?.id === 'burlapSeaSeat';
+      currentSitSpot?.id === 'burlapSeaSeat' ||
+      currentSitSpot?.id === 'refugeCoveSeat' ||
+      currentSitSpot?.id === 'raftSeaSeat' ||
+      currentSitSpot?.id === 'raftCabinSeat';
     text = onUpper
       ? `<kbd>E</kbd> 起身 · <kbd>G</kbd> ${world.personalUmbrellaOpen ? '收小伞' : '撑小伞'}`
       : `<kbd>E</kbd> 起身 · <kbd>U</kbd> ${world.umbrellaOpen ? '收大伞' : '撑大伞'} · <kbd>G</kbd> ${world.personalUmbrellaOpen ? '收小伞' : '撑小伞'}`;
@@ -1574,8 +1643,9 @@ function bindGlobalInput() {
       else toggleFlashlight();
       return;
     }
-    if (/^[1-9]$/.test(k)) {
-      const id = SCENE_ORDER[Number(k) - 1];
+    if (/^[0-9]$/.test(k)) {
+      const idx = k === '0' ? 9 : Number(k) - 1;
+      const id = SCENE_ORDER[idx];
       if (id) changeScene(id);
     }
   });

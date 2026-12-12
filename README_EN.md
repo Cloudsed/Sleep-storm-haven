@@ -25,6 +25,10 @@ Step onto a weathered wooden stilt cabin over a dark ocean, walk across a swayin
 | :---: | :---: |
 | ![Woven Canopy Cabin View](./preview/09-burlap.png) | ![Woven Canopy Sea View](./preview/09b-burlap-sea.png) |
 
+| Reef Raft Cove (Inside Raft Sea View) | Reef Raft Cove (Looking Back at Cabin) |
+| :---: | :---: |
+| ![Reef Raft Sea View](./preview/10-raft-sea.png) | ![Reef Raft Cabin View](./preview/10b-raft-cabin.png) |
+
 | Porch Umbrella | After the Rain & Sleep Mixer (`P`) |
 | :---: | :---: |
 | ![Umbrella](./preview/05-umbrella.png) | ![Dawn & Mixer](./preview/07-mixer.png) |
@@ -33,7 +37,7 @@ Step onto a weathered wooden stilt cabin over a dark ocean, walk across a swayin
 
 ## Highlights
 
-- **9 Interactive Weather & Location Scenes** (`1`–`9`):
+- **10 Interactive Weather & Location Scenes** (`1`–`0`):
   1. **Arrival (`夜雨孤岛`)** — Weathered stilt cabin, warm porch lantern, stormy waves & distant pulsing coastal lighthouse.
   2. **Hearth (`炉火之内`)** — Crackling wood stove, rain-streaked glass windows (press `E` to push them open and let the storm in).
   3. **Under the Umbrella (`伞下听潮`)** — Seated beneath the big porch umbrella watching Gerstner swells and foam-washed skerries.
@@ -43,7 +47,9 @@ Step onto a weathered wooden stilt cabin over a dark ocean, walk across a swayin
   7. **Upper Terrace (`二楼听雨台`)** — Climb the exterior wooden staircase to an open second-floor deck featuring both a **Glass Skylight Pavilion** and a **Corrugated Tin Roof Pavilion**.
   8. **Tidal Shelter (`桩下沙湾`)** — Descend the coastal wooden staircase from the west deck gate down to a dry sandy beach beneath the stilt cabin, backed by protective basalt rocks and overlooking open rain-lashed sea waves.
   9. **Woven Canopy (`麻布观雨台`)** — Walk straight out of the banana-leaf shelter along a widened boardwalk & staircase up to the expanded 2nd-floor boulder terrace with a stretched coarse burlap cloth canopy, low wooden railings, central tea table & warm lantern, and twin panoramic seats (one overlooking the entire lit stilt cabin, one facing the wide open stormy sea).
+  10. **Reef Raft Cove (`礁湾木筏`)** — Descend the 2-flight driftwood staircase from the banana-leaf shelter down to a fine-sand cove ringed by dark half-submerged volcanic reefs, where an artisanal hand-lashed log & bamboo fishing raft with wooden-pole canvas rain canopy, knotted fishnet, bamboo fish trap, rod, bucket, and warm hanging lantern is moored to a boulder (walk aboard via gangplank with 3 selectable seats: shore shelter, raft sea view, and raft cabin view).
 - **Spatial Material-Aware Rain Acoustics**:
+  - **Reef Raft Cove Mix**: Layered real CC0 canvas + tarpaulin rain-awning impacts + close reef/sea-surface water rain splatter, dynamically balanced between shore shelter, seaward reef view, and bay cabin view.
   - **Woven Burlap Canopy Mix**: Real CC0 woven-cloth rain overhead (lead) + wet basalt boulder raindrop splatters (secondary) + quiet distant sea surf.
   - **Under-Deck Tidal Cove Mix**: Open-ocean & shallow shoreline water-splatter rain (lead) + overhead wooden deck planks + 4-tap diffused coastal basalt rock echo.
   - Distinct pure-broadband acoustics for cabin roof, glass skylight, corrugated tin, banana leaves, porch umbrella, handheld umbrella (`G`, gated by real 3D rain occlusion so it stays silent under roofs/indoors), and sea cave drips.
@@ -85,7 +91,7 @@ pnpm build:single   # Single-file offline bundle -> dist-single/index.html
 | `N` | Toggle Night Dim Mode |
 | `F` / `Shift+F` | Toggle Flashlight / Fullscreen |
 | `L` | Toggle cabin oil lamp |
-| `1` – `9` | Switch between the 9 scenes |
+| `1` – `0` | Switch between the 10 scenes |
 | `H` | Hide / show HUD |
 | `M` | Mute / unmute audio |
 | `Hold Alt` | Temporarily show cursor to click UI |

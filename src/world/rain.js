@@ -21,7 +21,7 @@
 
 import * as THREE from 'three';
 import { mulberry32, randRange, clamp, damp, TAU } from '../util/math.js';
-import { DECK, HUT, UPPER_DECK, UPPER_DECK_Y, GLASS_CANOPY, TIN_CANOPY, BURLAP_CANOPY, PORCH, CABIN_LIFT, beachHeightAt } from './layout.js';
+import { DECK, HUT, UPPER_DECK, UPPER_DECK_Y, GLASS_CANOPY, TIN_CANOPY, BURLAP_CANOPY, REFUGE_RAFT_COVE, PORCH, CABIN_LIFT, beachHeightAt, refugeSandHeightAt } from './layout.js';
 
 // ---------------------------------------------------------------------------
 // World-space anchors (derived, never hard-coded)
@@ -173,6 +173,10 @@ const RAIN_COMMON = /* glsl */ `
   uniform float uUnderDeckY; // underside of cabin deck planks (world Y)
   uniform vec4 uBurlapXZ;    // refuge 2nd-floor woven burlap canopy min x, max x, min z, max z
   uniform vec4 uBurlapY;     // burlap canopy ridgeY, eaveY, midX, halfW
+  uniform vec4 uRaftXZ;      // moored fishing raft canvas canopy min x, max x, min z, max z
+  uniform vec4 uRaftY;       // raft canopy ridgeY, eaveY, midX, halfW
+  uniform vec4 uRefugeCoveXZ;// dry fine-sand cove underneath overhanging banana-leaf ledge
+  uniform float uRefugeCoveY;// underside ceiling of overhanging refuge ledge (~5.45)
   // Coherent gust front. uGustFront = (dirX, dirZ, front distance along dir,
   // front width). uGust is the burst envelope, uGustArrival is the local
   // 0..1 "the front has passed the camera" factor and uGustMist thickens the
@@ -348,10 +352,34 @@ const RAIN_COMMON = /* glsl */ `
     return inside * below;
   }
 
+  // Dry pocket beneath the stretched oilcloth canvas rain canopy on the moored fishing raft.
+  float raftShield(vec3 p) {
+    float ruffle = 0.05 * sin(p.z * 3.8 + p.x * 2.1) + 0.025 * sin(p.x * 7.2 - p.z * 2.9);
+    float inside = smoothstep(uRaftXZ.x - 0.16, uRaftXZ.x + 0.08, p.x);
+    inside *= 1.0 - smoothstep(uRaftXZ.y - 0.08, uRaftXZ.y + 0.16, p.x);
+    inside *= smoothstep(uRaftXZ.z - 0.16, uRaftXZ.z + 0.08, p.z);
+    inside *= 1.0 - smoothstep(uRaftXZ.w - 0.08, uRaftXZ.w + 0.16, p.z);
+    float u = clamp(abs(p.x - uRaftY.z) / max(0.1, uRaftY.w), 0.0, 1.0);
+    float roofY = mix(uRaftY.x, uRaftY.y, u) + ruffle;
+    float below = smoothstep(-0.08, 0.36, roofY - p.y);
+    return inside * below;
+  }
+
+  // Dry fine-sand cove tucked beneath the overhanging banana-leaf refuge rock slab.
+  float refugeCoveShield(vec3 p) {
+    float inside = smoothstep(uRefugeCoveXZ.x - 0.35, uRefugeCoveXZ.x + 0.2, p.x);
+    inside *= 1.0 - smoothstep(uRefugeCoveXZ.y - 0.2, uRefugeCoveXZ.y + 0.35, p.x);
+    inside *= smoothstep(uRefugeCoveXZ.z - 0.35, uRefugeCoveXZ.z + 0.2, p.z);
+    inside *= 1.0 - smoothstep(uRefugeCoveXZ.w - 0.2, uRefugeCoveXZ.w + 0.35, p.z);
+    float below = smoothstep(-0.1, 0.55, uRefugeCoveY - p.y);
+    return inside * below;
+  }
+
   float rainShield(vec3 p) {
     return clamp(
       roofShield(p) + canopyShield(p) + shelterShield(p) + caveShield(p) + nookShield(p) +
-      glassRoofShield(p) + tinRoofShield(p) + underDeckShield(p) + burlapShield(p) + personalShield(p),
+      glassRoofShield(p) + tinRoofShield(p) + underDeckShield(p) + burlapShield(p) +
+      raftShield(p) + refugeCoveShield(p) + personalShield(p),
       0.0,
       1.0
     );
@@ -1036,6 +1064,28 @@ export class StormRain {
           (BURLAP_CANOPY.maxX - BURLAP_CANOPY.minX) * 0.5
         ),
       },
+      uRaftXZ: {
+        value: new THREE.Vector4(
+          REFUGE_RAFT_COVE.raft.minX - 0.08,
+          REFUGE_RAFT_COVE.raft.maxX + 0.08,
+          REFUGE_RAFT_COVE.raft.minZ - 0.12,
+          REFUGE_RAFT_COVE.raft.maxZ + 0.12
+        ),
+      },
+      uRaftY: {
+        value: new THREE.Vector4(
+          REFUGE_RAFT_COVE.raft.ridgeY,
+          REFUGE_RAFT_COVE.raft.eaveY,
+          REFUGE_RAFT_COVE.raft.x,
+          (REFUGE_RAFT_COVE.raft.maxX - REFUGE_RAFT_COVE.raft.minX) * 0.5 + 0.08
+        ),
+      },
+      uRefugeCoveXZ: {
+        value: new THREE.Vector4(15.55, 21.2, 4.8, 9.65),
+      },
+      uRefugeCoveY: {
+        value: 5.55,
+      },
     };
     // Kept for callers that used to reach into the material uniforms.
     this.uniforms = this.shared;
@@ -1406,6 +1456,22 @@ export class StormRain {
       const x = southEdge ? randRange(rng, 16.25, 20.4) : randRange(rng, 16.22, 16.58);
       const z = southEdge ? randRange(rng, 10.32, 11.12) : randRange(rng, 6.1, 10.6);
       sites.push({ x, y: BURLAP_CANOPY.floorY + 0.012, z, size: randRange(rng, 0.014, 0.036) });
+    }
+
+    // Raindrop splashes across the reef cove water, wet tidal sand & around the moored raft.
+    for (let i = 0; i < 260; i++) {
+      const x = randRange(rng, 7.2, 18.6);
+      const z = randRange(rng, 7.2, 16.8);
+      if (
+        x > REFUGE_RAFT_COVE.raft.minX - 0.15 &&
+        x < REFUGE_RAFT_COVE.raft.maxX + 0.15 &&
+        z > REFUGE_RAFT_COVE.raft.minZ - 0.15 &&
+        z < REFUGE_RAFT_COVE.raft.maxZ + 0.15
+      ) {
+        continue;
+      }
+      const y = Math.max(0.05, refugeSandHeightAt(x, z) + 0.016);
+      sites.push({ x, y, z, size: randRange(rng, 0.018, 0.052) });
     }
 
     // Harden the seeds once.

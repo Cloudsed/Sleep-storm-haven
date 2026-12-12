@@ -17,7 +17,7 @@
 
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { DECK, CABIN_LIFT, BURLAP_CANOPY } from './layout.js';
+import { DECK, CABIN_LIFT, BURLAP_CANOPY, STAIRS_REFUGE_COVE, REFUGE_RAFT_COVE, refugeSandHeightAt } from './layout.js';
 import { buildLantern, Steam, DripCurtain } from './porch.js';
 import { mulberry32, randRange, clamp, lerp, TAU, fbm2 } from '../util/math.js';
 import { box, cylinder, attachColor } from './materials.js';
@@ -1512,6 +1512,77 @@ function createRefugeMaterials(shared = {}) {
     vertexColors: true,
     side: THREE.DoubleSide,
     envMapIntensity: 0.24,
+  });
+
+  // Heavy salt-weathered oilcloth canvas & patched rain-awning fabric for the fishing raft.
+  const raftCanvasDetail = tiled(T.burlapDetail, 1 / 0.58, 1 / 0.58);
+  M.raftCanvas = new THREE.MeshStandardMaterial({
+    map: tiled(T.burlapMap, 1 / 0.58, 1 / 0.58),
+    bumpMap: raftCanvasDetail,
+    bumpScale: 0.062,
+    roughnessMap: raftCanvasDetail,
+    roughness: 0.78,
+    metalness: 0.02,
+    color: '#b9aa8c',
+    emissive: '#442b12',
+    emissiveIntensity: 0.18,
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    envMapIntensity: 0.45,
+  });
+
+  M.sand =
+    shared.sand ||
+    new THREE.MeshStandardMaterial({
+      color: '#d8c4a0',
+      roughness: 0.92,
+      metalness: 0.02,
+      vertexColors: true,
+      envMapIntensity: 0.45,
+    });
+
+  // Real knotted hemp fishing net alpha-cutout texture (zero solid flat grey board!)
+  const netCanvas = document.createElement('canvas');
+  netCanvas.width = 256;
+  netCanvas.height = 256;
+  const nCtx = netCanvas.getContext('2d');
+  nCtx.clearRect(0, 0, 256, 256);
+  nCtx.strokeStyle = 'rgba(132, 118, 88, 0.92)';
+  nCtx.lineWidth = 3.2;
+  const cell = 24;
+  for (let i = -256; i <= 512; i += cell) {
+    nCtx.beginPath();
+    nCtx.moveTo(i, 0);
+    nCtx.lineTo(i + 256, 256);
+    nCtx.stroke();
+    nCtx.beginPath();
+    nCtx.moveTo(i, 256);
+    nCtx.lineTo(i + 256, 0);
+    nCtx.stroke();
+  }
+  nCtx.fillStyle = 'rgba(164, 146, 108, 0.96)';
+  for (let y = 0; y <= 256; y += cell / 2) {
+    for (let x = 0; x <= 256; x += cell / 2) {
+      if (((x + y) / (cell / 2)) % 2 === 0) {
+        nCtx.beginPath();
+        nCtx.arc(x, y, 2.4, 0, TAU);
+        nCtx.fill();
+      }
+    }
+  }
+  const netTex = new THREE.CanvasTexture(netCanvas);
+  netTex.colorSpace = THREE.SRGBColorSpace;
+  netTex.wrapS = THREE.RepeatWrapping;
+  netTex.wrapT = THREE.RepeatWrapping;
+  netTex.repeat.set(2.2, 1.8);
+  M.net = new THREE.MeshStandardMaterial({
+    map: netTex,
+    alphaTest: 0.35,
+    transparent: true,
+    roughness: 0.94,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
+    envMapIntensity: 0.18,
   });
 
   const bambooDetail = tiled(T.bambooDetail, 1 / 0.62, 1 / 0.62);
@@ -4039,120 +4110,588 @@ function buildChime(materials, rng) {
 }
 
 // ---------------------------------------------------------------------------
-// The bamboo raft in the swell below, and the rope ladder up the rock
+// Artisanal hand-lashed covered fishing raft, fine-sand cove, reefs & stairs
 // ---------------------------------------------------------------------------
 
+/**
+ * Hand-built, non-industrial fishing raft moored beside the banana-leaf refuge
+ * fine-sand cove: uneven weathered driftwood & bamboo buoyancy logs, lashed
+ * cross-battens, hand-trimmed vertical sticks holding up an animated weathered
+ * oilcloth canvas rain canopy with overhanging rain-awning flaps, eave drips,
+ * warm hanging brass storm lantern, twin seated benches, and handmade fishing
+ * gear (bamboo fish trap/creel, draped fishing net + cork floats, bamboo rod,
+ * wooden fish bucket, tackle crate, and hand-carved driftwood oar).
+ */
 function buildRaft(materials, rng) {
+  const R = REFUGE_RAFT_COVE.raft;
   const group = new THREE.Group();
-  group.position.set(12.0, 0.07, 8.2);
+  group.name = 'refuge-fishing-raft';
+  group.position.set(R.x, R.baseY, R.z);
 
   const bambooGeos = [];
+  const driftGeos = [];
   const ropeGeos = [];
-  const logCount = 9;
+  const weaveGeos = [];
+  const clayGeos = [];
+
+  // 1) 13 uneven hand-cut buoyancy logs (mix of driftwood & thick bamboo, staggered ends)
+  const logCount = 13;
+  const halfW = (R.maxX - R.minX) * 0.5; // ~1.275
+  const fullL = R.maxZ - R.minZ;         // ~3.34
   for (let i = 0; i < logCount; i++) {
-    const x = -0.52 + (i / (logCount - 1)) * 1.04;
-    const len = 2.45 + (rng() - 0.5) * 0.3;
-    const r = 0.062 + (rng() - 0.5) * 0.016;
-    const log = new THREE.CylinderGeometry(r, r * 0.94, len, 6, 1, false);
-    attachColor(log, i % 3 === 0 ? '#a38f60' : '#b29c6c', 0.05);
+    const u = i / (logCount - 1);
+    const lx = -halfW + 0.08 + u * (halfW * 2 - 0.16);
+    const len = fullL + (rng() - 0.5) * 0.34;
+    const rad = 0.082 + (rng() - 0.5) * 0.022;
+    const log = new THREE.CylinderGeometry(rad * 0.92, rad, len, 7, 1, false);
+    const isBamboo = i % 3 === 1;
+    attachColor(log, isBamboo ? '#a48f60' : i % 2 === 0 ? '#78654e' : '#89745a', 0.07);
     log.rotateX(Math.PI / 2);
-    log.rotateY((rng() - 0.5) * 0.05);
-    log.translate(x, (rng() - 0.5) * 0.035, (rng() - 0.5) * 0.12);
-    bambooGeos.push(log);
+    log.rotateY((rng() - 0.5) * 0.032);
+    log.translate(lx, (rng() - 0.5) * 0.024, (rng() - 0.5) * 0.12);
+    (isBamboo ? bambooGeos : driftGeos).push(log);
   }
-  // Cross battens over the logs.
-  for (const z of [-0.88, 0, 0.88]) {
-    const batten = new THREE.CylinderGeometry(0.034, 0.034, 1.16, 5, 1, false);
-    attachColor(batten, '#a99264', 0.05);
-    batten.rotateZ(Math.PI / 2);
-    batten.translate(0, 0.088, z);
-    bambooGeos.push(batten);
-  }
-  // Lashings.
-  for (const z of [-0.9, 0.9]) {
-    for (let k = 0; k < 5; k++) {
-      const tor = new THREE.TorusGeometry(0.078, 0.012, 5, 10);
-      attachColor(tor, '#8d764c', 0.04);
+
+  // 2) Three stout cross-beams & uneven hand-laid driftwood floor planks (deck top ≈ local y=0.18 -> world 0.42)
+  for (const lz of [-1.25, 0.0, 1.25]) {
+    const beam = new THREE.CylinderGeometry(0.048, 0.052, halfW * 2.04, 6, 1, false);
+    attachColor(beam, '#8a7456', 0.06);
+    beam.rotateZ(Math.PI / 2);
+    beam.translate(0, 0.105, lz);
+    driftGeos.push(beam);
+    for (let k = 0; k < 7; k++) {
+      const lx = -halfW + 0.14 + (k / 6) * (halfW * 2 - 0.28);
+      const tor = new THREE.TorusGeometry(0.086, 0.014, 5, 10);
+      attachColor(tor, '#8d754b', 0.05);
       tor.rotateY(Math.PI / 2);
-      tor.translate(-0.5 + k * 0.25, 0.07, z);
+      tor.translate(lx, 0.085, lz);
       ropeGeos.push(tor);
     }
-    const band = new THREE.CylinderGeometry(0.016, 0.016, 1.16, 4, 1, true);
-    attachColor(band, '#8d764c', 0.04);
-    band.rotateZ(Math.PI / 2);
-    band.translate(0, 0.09, z);
-    ropeGeos.push(band);
   }
-
-  const bambooMesh = new THREE.Mesh(mergeGeometries(bambooGeos, false), materials.bamboo);
-  bambooGeos.forEach((g) => g.dispose());
-  bambooMesh.castShadow = true;
-  bambooMesh.receiveShadow = true;
-  group.add(bambooMesh);
-
-  // A mast with a furled banana-leaf sail, lashed with rope.
-  const mast = new THREE.Group();
-  mast.position.set(0, 0.1, 0.3);
-  const mastStick = new THREE.CylinderGeometry(0.032, 0.045, 2.15, 6, 1, false);
-  attachColor(mastStick, '#b19a67', 0.05);
-  const mastMesh = new THREE.Mesh(mastStick, materials.bamboo);
-  mastMesh.position.y = 1.05;
-  mastMesh.castShadow = true;
-  mast.add(mastMesh);
-  const yard = new THREE.CylinderGeometry(0.022, 0.022, 1.25, 5, 1, false);
-  attachColor(yard, '#a08a5f', 0.05);
-  yard.rotateZ(Math.PI / 2);
-  yard.translate(0, 1.75, 0);
-  const yardMesh = new THREE.Mesh(yard, materials.bamboo);
-  mast.add(yardMesh);
-  // Furled leaf sail bundle.
-  const sail = new THREE.CylinderGeometry(0.055, 0.085, 1.1, 7, 1, false);
-  attachColor(sail, '#9c8a54', 0.09);
-  sail.translate(0, 1.18, 0.03);
-  const sailMesh = new THREE.Mesh(sail, materials.thatch);
-  sailMesh.castShadow = true;
-  mast.add(sailMesh);
-  // Stays and the rope wrapping the mast foot.
-  const mastRope = [];
-  for (const [ex, ez] of [
-    [-0.5, -1.0],
-    [0.5, -1.0],
-    [0.05, 1.1],
+  const plankCount = 15;
+  for (let i = 0; i < plankCount; i++) {
+    const pz = -1.46 + (i / (plankCount - 1)) * 2.92;
+    const pw = halfW * 1.88 + (rng() - 0.5) * 0.14;
+    const pd = 0.155 + (rng() - 0.5) * 0.022;
+    const plank = box(pw, 0.032, pd, (rng() - 0.5) * 0.04, 0.162 + (rng() - 0.5) * 0.006, pz, 0, (rng() - 0.5) * 0.018, 0, i % 3 === 0 ? '#7c6951' : '#8b765b', 0.07);
+    driftGeos.push(plank);
+  }
+  // Low rustic log gunwales along east, north & partial west edges
+  for (const [ax, az, bx, bz] of [
+    [-halfW + 0.08, -1.52, halfW - 0.08, -1.52],
+    [halfW - 0.08, -1.52, halfW - 0.08, 1.52],
+    [-halfW + 0.08, -1.52, -halfW + 0.08, -0.35],
+    [-halfW + 0.08, 0.72, -halfW + 0.08, 1.52],
   ]) {
-    mastRope.push(strut(new THREE.Vector3(0, 2.02, 0), new THREE.Vector3(ex, -0.05, ez), 0.007, '#8d764c', 3, 0.04));
+    driftGeos.push(strut(new THREE.Vector3(ax, 0.24, az), new THREE.Vector3(bx, 0.24, bz), 0.042, '#7d694f', 6, 0.06));
   }
-  for (let k = 0; k < 3; k++) {
-    const tor = new THREE.TorusGeometry(0.055, 0.009, 3, 8);
-    attachColor(tor, '#8d764c', 0.04);
-    tor.rotateX(Math.PI / 2);
-    tor.translate(0, 0.03 + k * 0.018, 0);
-    mastRope.push(tor);
+
+  // 3) Hand-trimmed vertical wooden poles holding up the canvas rain canopy ("几根木棍竖架立起来")
+  const eaveLocalY = R.eaveY - R.baseY;   // 2.14
+  const ridgeLocalY = R.ridgeY - R.baseY; // 2.50
+  const postW = halfW - 0.12;             // 1.155
+  const postL = 1.44;
+  const cornerPosts = [
+    [-postW, -postL, -0.04, -0.02],
+    [postW, -postL, 0.03, -0.03],
+    [-postW, postL, -0.03, 0.04],
+    [postW, postL, 0.04, 0.03],
+  ];
+  for (const [px, pz, leanX, leanZ] of cornerPosts) {
+    const bot = new THREE.Vector3(px, 0.06, pz);
+    const top = new THREE.Vector3(px + leanX, eaveLocalY + 0.08, pz + leanZ);
+    driftGeos.push(strut(bot, top, 0.044, '#836c4e', 6, 0.08));
+    // Lashings at foot and top joint
+    for (const ly of [0.22, eaveLocalY - 0.02]) {
+      const tor = new THREE.TorusGeometry(0.062, 0.012, 4, 9);
+      attachColor(tor, '#8f774c', 0.05);
+      tor.rotateX(Math.PI / 2);
+      tor.translate(px + leanX * (ly / eaveLocalY), ly, pz + leanZ * (ly / eaveLocalY));
+      ropeGeos.push(tor);
+    }
   }
-  const mastRopeList = mastRope.filter(Boolean);
-  const mastRopeMesh = new THREE.Mesh(mergeGeometries(mastRopeList, false), materials.rope);
-  mastRopeList.forEach((g) => g.dispose());
-  mast.add(mastRopeMesh);
-  group.add(mast);
+  // Center front/back ridge king-posts & ridge beam + side eaves poles + crooked braces
+  for (const pz of [-postL, postL]) {
+    driftGeos.push(strut(new THREE.Vector3(-postW, eaveLocalY, pz), new THREE.Vector3(0, ridgeLocalY, pz), 0.032, '#9a825a', 5, 0.06));
+    driftGeos.push(strut(new THREE.Vector3(postW, eaveLocalY, pz), new THREE.Vector3(0, ridgeLocalY, pz), 0.032, '#9a825a', 5, 0.06));
+    driftGeos.push(strut(new THREE.Vector3(-postW * 0.92, eaveLocalY - 0.02, pz), new THREE.Vector3(postW * 0.92, eaveLocalY - 0.02, pz), 0.028, '#8a7351', 5, 0.06));
+    // Diagonal corner knee-braces
+    driftGeos.push(strut(new THREE.Vector3(-postW, eaveLocalY - 0.42, pz), new THREE.Vector3(-postW + 0.42, eaveLocalY, pz), 0.022, '#8d7652', 4, 0.05));
+    driftGeos.push(strut(new THREE.Vector3(postW, eaveLocalY - 0.42, pz), new THREE.Vector3(postW - 0.42, eaveLocalY, pz), 0.022, '#8d7652', 4, 0.05));
+  }
+  // Ridge pole & longitudinal eave poles + extra mid rafters
+  bambooGeos.push(strut(new THREE.Vector3(0, ridgeLocalY, -postL - 0.16), new THREE.Vector3(0, ridgeLocalY, postL + 0.16), 0.034, '#a69062', 6, 0.06));
+  bambooGeos.push(strut(new THREE.Vector3(-postW - 0.04, eaveLocalY, -postL - 0.12), new THREE.Vector3(-postW - 0.04, eaveLocalY, postL + 0.12), 0.028, '#a08a5d', 5, 0.06));
+  bambooGeos.push(strut(new THREE.Vector3(postW + 0.04, eaveLocalY, -postL - 0.12), new THREE.Vector3(postW + 0.04, eaveLocalY, postL + 0.12), 0.028, '#a08a5d', 5, 0.06));
+  for (const rz of [-0.52, 0.52]) {
+    bambooGeos.push(strut(new THREE.Vector3(-postW - 0.04, eaveLocalY, rz), new THREE.Vector3(0, ridgeLocalY, rz), 0.022, '#a79164', 5, 0.05));
+    bambooGeos.push(strut(new THREE.Vector3(postW + 0.04, eaveLocalY, rz), new THREE.Vector3(0, ridgeLocalY, rz), 0.022, '#a79164', 5, 0.05));
+  }
+  // Short crooked bow mooring cleat post at north-east corner (receives mooring hawser from the rock!)
+  driftGeos.push(strut(new THREE.Vector3(postW - 0.06, 0.08, -postL + 0.25), new THREE.Vector3(postW + 0.04, 0.62, -postL + 0.22), 0.058, '#7a654a', 6, 0.06));
 
-  // An oar/paddle tied along one side.
-  const paddleGeos = [];
-  const shaft = new THREE.CylinderGeometry(0.018, 0.02, 1.7, 5, 1, false);
-  attachColor(shaft, '#9a825c', 0.05);
-  shaft.rotateX(Math.PI / 2);
-  shaft.rotateY(0.35);
-  shaft.translate(0.62, 0.1, 0.12);
-  paddleGeos.push(shaft);
-  const blade = new THREE.BoxGeometry(0.15, 0.02, 0.42);
-  attachColor(blade, '#8f7856', 0.05);
-  blade.rotateY(0.35);
-  blade.translate(0.92, 0.1, -0.6);
-  paddleGeos.push(blade);
-  const paddleMesh = new THREE.Mesh(mergeGeometries(paddleGeos, false), materials.drift);
-  paddleGeos.forEach((g) => g.dispose());
-  paddleMesh.castShadow = true;
-  group.add(paddleMesh);
+  // 4) Two rustic wooden raft benches with woven straw mats (for raftSeaSeat & raftCabinSeat)
+  // Bench A (north thwart facing south toward dark reefs & open sea): local (0.07, 0.18, -0.89)
+  driftGeos.push(box(1.18, 0.055, 0.44, 0.07, 0.56, -0.89, 0, 0.02, 0, '#8d7455', 0.06));
+  for (const bx of [-0.42, 0.56]) {
+    driftGeos.push(box(0.07, 0.38, 0.36, bx, 0.36, -0.89, 0, 0, 0, '#786349', 0.05));
+  }
+  weaveGeos.push(box(0.92, 0.026, 0.38, 0.07, 0.60, -0.89, 0, 0.02, 0, '#b9a374', 0.07));
+  // Bench B (east-south thwart facing west-northwest back toward the original stilt cabin): local (0.73, 0.18, 0.47)
+  driftGeos.push(box(0.44, 0.055, 1.12, 0.73, 0.56, 0.47, 0, -0.05, 0, '#8b7253', 0.06));
+  for (const bz of [0.02, 0.92]) {
+    driftGeos.push(box(0.36, 0.38, 0.07, 0.73, 0.36, bz, 0, 0, 0, '#756047', 0.05));
+  }
+  weaveGeos.push(box(0.38, 0.026, 0.88, 0.73, 0.60, 0.47, 0, -0.05, 0, '#b59f70', 0.07));
 
-  return { group, mast, baseY: group.position.y };
+  // 5) Handmade fishing props ("打鱼用的道具")
+  // (a) Woven bamboo fish trap / creel (竹编鱼篓) resting near front-west corner
+  const creelBody = new THREE.CylinderGeometry(0.14, 0.22, 0.52, 10, 1, false);
+  attachColor(creelBody, '#a69060', 0.08);
+  creelBody.rotateZ(Math.PI / 2 - 0.14);
+  creelBody.rotateY(0.42);
+  creelBody.translate(-0.72, 0.34, 0.92);
+  weaveGeos.push(creelBody);
+  const creelRim = new THREE.TorusGeometry(0.14, 0.018, 5, 12);
+  attachColor(creelRim, '#8e774c', 0.05);
+  creelRim.rotateY(Math.PI / 2 + 0.42);
+  creelRim.translate(-0.95, 0.38, 0.82);
+  bambooGeos.push(creelRim);
+
+  // (b) Weathered wooden fish bucket (旧木水桶) with rope handle beside east bench
+  const bucketOuter = new THREE.CylinderGeometry(0.20, 0.16, 0.34, 12, 1, true);
+  attachColor(bucketOuter, '#7d674c', 0.07);
+  bucketOuter.translate(0.62, 0.35, -0.32);
+  driftGeos.push(bucketOuter);
+  const bucketBot = new THREE.CylinderGeometry(0.155, 0.155, 0.03, 10);
+  attachColor(bucketBot, '#463b2f', 0.05);
+  bucketBot.translate(0.62, 0.20, -0.32);
+  driftGeos.push(bucketBot);
+  for (const hy of [0.26, 0.43]) {
+    const hoop = new THREE.TorusGeometry(0.18 + (hy - 0.26) * 0.18, 0.011, 4, 12);
+    attachColor(hoop, '#52493f', 0.04);
+    hoop.rotateX(Math.PI / 2);
+    hoop.translate(0.62, hy, -0.32);
+    ropeGeos.push(hoop);
+  }
+  // Bait clay jar next to bucket
+  const baitJar = clayJarGeometry(0.76);
+  baitJar.translate(0.84, 0.19, -0.58);
+  clayGeos.push(baitJar);
+
+  // (c) Bamboo fishing rod (竹钓竿) resting obliquely off the front-west post out over the dark water
+  const rodBase = new THREE.Vector3(-0.68, 0.26, 0.38);
+  const rodTip = new THREE.Vector3(-1.58, 1.48, 2.38);
+  bambooGeos.push(strut(rodBase, rodTip, 0.016, '#b49d6a', 6, 0.05));
+  // Fishing line & cork bobber dangling over the water
+  ropeGeos.push(strut(rodTip, new THREE.Vector3(rodTip.x - 0.04, 0.12, rodTip.z + 0.08), 0.0035, '#c6bc9c', 3, 0.03));
+  const bobber = new THREE.SphereGeometry(0.036, 8, 6);
+  attachColor(bobber, '#b54d38', 0.06);
+  bobber.translate(rodTip.x - 0.04, 0.12, rodTip.z + 0.08);
+  clayGeos.push(bobber);
+
+  // (d) Hand-carved driftwood oar / sculling paddle resting along the west logs
+  driftGeos.push(strut(new THREE.Vector3(-0.96, 0.22, -1.15), new THREE.Vector3(-0.92, 0.24, 1.05), 0.022, '#967d57', 5, 0.05));
+  driftGeos.push(box(0.18, 0.024, 0.56, -0.92, 0.23, 1.18, 0, 0.05, 0.08, '#8a724e', 0.05));
+
+  // (e) Coiled spare hemp mooring rope & wooden tackle box on the forward deck
+  for (let k = 0; k < 4; k++) {
+    const coil = new THREE.TorusGeometry(0.14 + k * 0.032, 0.016, 5, 14);
+    attachColor(coil, '#91784d', 0.05);
+    coil.rotateX(Math.PI / 2);
+    coil.translate(0.48, 0.195 + k * 0.012, 1.24);
+    ropeGeos.push(coil);
+  }
+  driftGeos.push(box(0.46, 0.22, 0.30, -0.78, 0.29, -0.58, 0, 0.18, 0, '#7c664a', 0.06));
+
+  // (f) Draped real knotted hemp fishing net (渔网) draped softly across the forward-east corner & gunwale with cork floats
+  const netGeo = new THREE.PlaneGeometry(1.18, 0.72, 10, 8);
+  const nPos = netGeo.attributes.position;
+  for (let i = 0; i < nPos.count; i++) {
+    const nx = nPos.getX(i);
+    const ny = nPos.getY(i);
+    const fold = Math.sin(nx * 5.8 + ny * 3.2) * 0.055;
+    // Curve the net softly over the gunwale & floor so it reads as draped twine, never a flat board
+    const drapeZ = fold + (ny < 0 ? -ny * ny * 0.55 : 0);
+    nPos.setZ(i, drapeZ);
+  }
+  netGeo.computeVertexNormals();
+  const netMesh = new THREE.Mesh(netGeo, materials.net);
+  netMesh.position.set(0.84, 0.42, 1.18);
+  netMesh.rotation.set(0.48, -0.78, 0.12);
+  group.add(netMesh);
+  for (let k = 0; k < 6; k++) {
+    const cork = new THREE.CylinderGeometry(0.026, 0.026, 0.05, 6);
+    attachColor(cork, '#c29c68', 0.08);
+    cork.rotateZ(Math.PI / 2);
+    cork.translate(0.56 + k * 0.11, 0.23 + Math.sin(k * 1.1) * 0.025, 1.38 - k * 0.05);
+    driftGeos.push(cork);
+  }
+
+  const addMerged = (list, mat) => {
+    const valid = list.filter(Boolean);
+    if (!valid.length) return;
+    const m = new THREE.Mesh(mergeGeometries(valid, false), mat);
+    valid.forEach((g) => g.dispose());
+    m.castShadow = true;
+    m.receiveShadow = true;
+    group.add(m);
+  };
+  addMerged(bambooGeos, materials.bamboo);
+  addMerged(driftGeos, materials.drift);
+  addMerged(ropeGeos, materials.rope);
+  addMerged(weaveGeos, materials.weave);
+  addMerged(clayGeos, materials.clay);
+
+  // 6) Stretched oilcloth canvas & rain-awning roof (animated wind flutter + eave drips)
+  const cSegX = 16;
+  const cSegZ = 16;
+  const cGeo = new THREE.BufferGeometry();
+  const cPos = [];
+  const cBaseY = [];
+  const cUv = [];
+  const cCol = [];
+  const cIdx = [];
+  const cSpanX = (postW + 0.18) * 2;
+  const cSpanZ = (postL + 0.22) * 2;
+  const cStride = cSegX + 1;
+  for (let iz = 0; iz <= cSegZ; iz++) {
+    const v = iz / cSegZ;
+    const lz = -cSpanZ * 0.5 + v * cSpanZ;
+    for (let ix = 0; ix <= cSegX; ix++) {
+      const u = ix / cSegX;
+      const lx = -cSpanX * 0.5 + u * cSpanX;
+      const fromRidge = Math.abs(u - 0.5) * 2.0; // 0 at ridge, 1 at eaves
+      const sag = Math.sin(fromRidge * Math.PI) * 0.075 * Math.sin(v * Math.PI);
+      // Slight overhanging rain-awning lip drooping down at outer eaves
+      const lipDrop = fromRidge > 0.88 ? (fromRidge - 0.88) * 0.75 : 0;
+      const ly = lerp(ridgeLocalY + 0.02, eaveLocalY - 0.02, fromRidge) - sag - lipDrop;
+      cPos.push(lx, ly, lz);
+      cBaseY.push(ly);
+      cUv.push(u * 2.6, v * 3.1);
+      // Patched non-industrial canvas shading (stitched patch variation + warm wet seams)
+      const patch = (u > 0.52 && u < 0.86 && v > 0.22 && v < 0.68) ? 0.90 : 1.0;
+      const shade = (0.86 + 0.14 * (1 - fromRidge)) * patch;
+      cCol.push(0.95 * shade, 0.90 * shade, 0.78 * shade);
+    }
+  }
+  for (let iz = 0; iz < cSegZ; iz++) {
+    for (let ix = 0; ix < cSegX; ix++) {
+      const a = iz * cStride + ix;
+      const b = a + 1;
+      const c = a + cStride;
+      const d = c + 1;
+      cIdx.push(a, c, b, b, c, d);
+    }
+  }
+  cGeo.setAttribute('position', new THREE.Float32BufferAttribute(cPos, 3));
+  cGeo.setAttribute('uv', new THREE.Float32BufferAttribute(cUv, 2));
+  cGeo.setAttribute('color', new THREE.Float32BufferAttribute(cCol, 3));
+  cGeo.setIndex(cIdx);
+  cGeo.computeVertexNormals();
+  const canopyMesh = new THREE.Mesh(cGeo, materials.raftCanvas);
+  canopyMesh.name = 'raft-canvas-canopy';
+  canopyMesh.castShadow = true;
+  canopyMesh.receiveShadow = true;
+  group.add(canopyMesh);
+
+  // Corner tie-down ropes from canvas grommets to raft logs
+  const tieGeos = [];
+  for (const [gx, gz] of [
+    [-postW - 0.14, -postL - 0.16],
+    [postW + 0.14, -postL - 0.16],
+    [-postW - 0.14, postL + 0.16],
+    [postW + 0.14, postL + 0.16],
+  ]) {
+    tieGeos.push(strut(new THREE.Vector3(gx, eaveLocalY - 0.08, gz), new THREE.Vector3(gx * 0.96, 0.22, gz * 0.92), 0.008, '#957b4e', 3, 0.04));
+  }
+  addMerged(tieGeos, materials.rope);
+
+  // 7) Hanging warm storm lantern suspended from the raft ridge pole (using refuge hand-lantern geometry so body & flame always render!)
+  const lanternPivot = new THREE.Group();
+  lanternPivot.position.set(-0.06, ridgeLocalY - 0.04, 0.42);
+  const hangCord = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.56, 5), materials.rope);
+  hangCord.position.y = -0.28;
+  lanternPivot.add(hangCord);
+  const raftLantern = buildHandLantern(materials, rng, 'raft-hanging-lantern');
+  raftLantern.scale.setScalar(1.38);
+  raftLantern.position.set(0, -0.84, 0);
+  lanternPivot.add(raftLantern);
+  const raftLight = new THREE.PointLight('#ffb66c', 9.2, 13.5, 1.7);
+  raftLight.position.set(0, -0.66, 0);
+  lanternPivot.add(raftLight);
+  const raftCanopyGlow = new THREE.PointLight('#ffa958', 4.6, 6.8, 1.85);
+  raftCanopyGlow.position.set(0, -0.24, 0);
+  lanternPivot.add(raftCanopyGlow);
+  group.add(lanternPivot);
+
+  // 8) Shimmering rain drips falling off the canvas canopy eaves directly into the sea
+  const raftEaveDrips = new DripCurtain({
+    count: 58,
+    minY: -0.05,
+    seed: 9411,
+    color: '#d4e6ec',
+    sampler: (r) => {
+      const side = Math.floor(r() * 4);
+      if (side === 0) return { x: -cSpanX * 0.49, y: eaveLocalY - 0.08, z: randRange(r, -cSpanZ * 0.46, cSpanZ * 0.46) };
+      if (side === 1) return { x: cSpanX * 0.49, y: eaveLocalY - 0.08, z: randRange(r, -cSpanZ * 0.46, cSpanZ * 0.46) };
+      if (side === 2) return { x: randRange(r, -cSpanX * 0.46, cSpanX * 0.46), y: eaveLocalY + 0.05, z: -cSpanZ * 0.49 };
+      return { x: randRange(r, -cSpanX * 0.46, cSpanX * 0.46), y: eaveLocalY + 0.05, z: cSpanZ * 0.49 };
+    },
+  });
+  group.add(raftEaveDrips.object);
+
+  return {
+    group,
+    baseY: R.baseY,
+    lanternPivot,
+    raftLantern,
+    raftLight,
+    raftCanopyGlow,
+    raftEaveDrips,
+    canopy: { geo: cGeo, baseY: cBaseY, segX: cSegX, segZ: cSegZ, stride: cStride },
+  };
+}
+
+/**
+ * Fine-sand cove tucked beneath the banana-leaf refuge ledge, 2-flight walkable
+ * driftwood staircase down from the shelter boardwalk, dark half-submerged
+ * volcanic reefs ("暗礁"), mooring boulder + sagging hawser, boarding gangplank,
+ * and dry under-house shore bench looking right at the moored raft.
+ */
+function buildRefugeSandCoveAndStairs(bag, group, materials, rng) {
+  const S = STAIRS_REFUGE_COVE;
+  const C = REFUGE_RAFT_COVE;
+  const FY = C.floorY;
+
+  // 1) Sculpted fine-sand beach cove mesh (56×56) with dry-to-wet sand colour gradient
+  const seg = 56;
+  const minX = 11.4, maxX = 21.8, minZ = 4.2, maxZ = 14.2;
+  const pos = [];
+  const uvs = [];
+  const cols = [];
+  const idx = [];
+  const dryCol = new THREE.Color('#e6d2ae');
+  const dampCol = new THREE.Color('#a49173');
+  const wetCol = new THREE.Color('#514b41');
+  const tmp = new THREE.Color();
+  for (let iz = 0; iz <= seg; iz++) {
+    const vz = iz / seg;
+    const z = lerp(minZ, maxZ, vz);
+    for (let ix = 0; ix <= seg; ix++) {
+      const vx = ix / seg;
+      const x = lerp(minX, maxX, vx);
+      const baseH = refugeSandHeightAt(x, z);
+      const micro = (fbm2(x * 1.4 + 9.2, z * 1.4 - 3.7, 3) - 0.5) * 0.045;
+      const y = baseH + micro;
+      pos.push(x, y, z);
+      uvs.push((x - minX) * 0.55, (z - minZ) * 0.55);
+      // Warm dry fine sand under the overhanging refuge ledge, darker wet sand toward waterline
+      const dryWeight = clamp((y - 0.62) / 0.52, 0, 1);
+      const wetWeight = clamp((0.68 - y) / 0.72, 0, 1);
+      tmp.copy(dampCol).lerp(dryCol, dryWeight).lerp(wetCol, wetWeight);
+      const grain = 0.94 + (fbm2(x * 3.1, z * 3.1, 2) - 0.5) * 0.14;
+      cols.push(tmp.r * grain, tmp.g * grain, tmp.b * grain);
+    }
+  }
+  const stride = seg + 1;
+  for (let iz = 0; iz < seg; iz++) {
+    for (let ix = 0; ix < seg; ix++) {
+      const a = iz * stride + ix;
+      const b = a + 1;
+      const c = a + stride;
+      const d = c + 1;
+      idx.push(a, c, b, b, c, d);
+    }
+  }
+  const sandGeo = new THREE.BufferGeometry();
+  sandGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  sandGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  sandGeo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+  sandGeo.setIndex(idx);
+  sandGeo.computeVertexNormals();
+  const sandMesh = new THREE.Mesh(sandGeo, materials.sand);
+  sandMesh.name = 'refuge-fine-sand-cove';
+  sandMesh.receiveShadow = true;
+  group.add(sandMesh);
+
+  // 2) Walkable 2-flight coastal driftwood staircase descending from banana-leaf shelter boardwalk
+  // Gate entry deck linking west boardwalk edge (x=15.35) to stair top (x=14.08)
+  plankDeck(bag, { minX: S.upperMinX, maxX: 15.42, minZ: S.gateMinZ, maxZ: S.gateMaxZ, y: LEDGE_Y + 0.03, seed: 8401, axis: 'x' });
+  supportPole(bag, S.upperMinX + 0.08, S.gateMinZ + 0.08, 0.2, LEDGE_Y - 0.12, 0.068, 8402);
+  supportPole(bag, S.upperMinX + 0.08, S.gateMaxZ - 0.08, 0.2, LEDGE_Y - 0.12, 0.068, 8403);
+  ropeRail(bag, S.upperMinX, S.gateMinZ, 15.35, S.gateMinZ, LEDGE_Y, 0.92, 8404, 2);
+  ropeRail(bag, S.upperMinX, S.gateMinZ, S.upperMinX, S.gateMaxZ, LEDGE_Y, 0.92, 8405, 1);
+
+  // Upper flight descending south: z = 6.65 -> 9.55, y = 7.75 -> 4.35
+  stairRun(bag, {
+    axis: 'z',
+    x0: S.upperMinX,
+    x1: S.upperMaxX,
+    z0: S.upperStartZ,
+    z1: S.upperEndZ,
+    yLow: LEDGE_Y + 0.02,
+    yHigh: S.midY,
+    steps: 18,
+    seed: 8410,
+  });
+  // Sloped rope handrails along upper flight
+  for (const hx of [S.upperMinX + 0.04, S.upperMaxX - 0.04]) {
+    bagStrut(bag, 'rope', new THREE.Vector3(hx, LEDGE_Y + 0.90, S.upperStartZ), new THREE.Vector3(hx, S.midY + 0.90, S.upperEndZ), 0.016, '#967d52', 4, 0.05);
+    bagStrut(bag, 'rope', new THREE.Vector3(hx, LEDGE_Y + 0.50, S.upperStartZ), new THREE.Vector3(hx, S.midY + 0.50, S.upperEndZ), 0.013, '#8c744b', 4, 0.05);
+  }
+
+  // Mid landing at y = 4.35 m with tall stilts down to the cove sand/sea
+  plankDeck(bag, { minX: S.midMinX, maxX: S.midMaxX, minZ: S.midMinZ, maxZ: S.midMaxZ, y: S.midY, seed: 8420, axis: 'x' });
+  for (const [px, pz, sd] of [
+    [S.midMinX + 0.08, S.midMinZ + 0.08, 8421],
+    [S.midMinX + 0.08, S.midMaxZ - 0.08, 8422],
+    [S.midMaxX - 0.08, S.midMaxZ - 0.08, 8423],
+    [S.midMaxX - 0.08, S.midMinZ + 0.08, 8424],
+  ]) {
+    supportPole(bag, px, pz, -0.4, S.midY - 0.14, 0.068, sd);
+  }
+  ropeRail(bag, S.midMinX, S.midMinZ, S.midMinX, S.midMaxZ, S.midY, 0.92, 8425, 1);
+  ropeRail(bag, S.midMinX, S.midMaxZ, S.midMaxX, S.midMaxZ, S.midY, 0.92, 8426, 2);
+
+  // Lower flight turning east underneath the overhanging south shelf: x = 15.48 -> 18.42, y = 4.35 -> 1.24
+  stairRun(bag, {
+    axis: 'x',
+    x0: S.lowerStartX,
+    x1: S.lowerEndX,
+    z0: S.lowerMinZ,
+    z1: S.lowerMaxZ,
+    yLow: S.midY,
+    yHigh: FY,
+    steps: 16,
+    seed: 8430,
+  });
+  for (const hz of [S.lowerMinZ + 0.04, S.lowerMaxZ - 0.04]) {
+    bagStrut(bag, 'rope', new THREE.Vector3(S.lowerStartX, S.midY + 0.90, hz), new THREE.Vector3(S.lowerEndX, FY + 0.90, hz), 0.016, '#967d52', 4, 0.05);
+    bagStrut(bag, 'rope', new THREE.Vector3(S.lowerStartX, S.midY + 0.50, hz), new THREE.Vector3(S.lowerEndX, FY + 0.50, hz), 0.013, '#8c744b', 4, 0.05);
+  }
+  supportPole(bag, 16.95, S.lowerMaxZ - 0.06, 0.2, 2.72, 0.062, 8434);
+  supportPole(bag, 16.95, S.lowerMinZ + 0.06, 0.2, 2.72, 0.062, 8435);
+
+  // 3) Under-house fine-sand cove bench, lantern post & wooden boarding gangplank to the raft
+  // Rustic driftwood bench tucked dry under the banana-leaf refuge ledge (for View 1: refugeCoveSeat)
+  const benchX = C.coveSeat.x;
+  const benchZ = C.coveSeat.z;
+  const benchYaw = Math.atan2(C.coveSeat.look[0] - benchX, C.coveSeat.look[2] - benchZ);
+  const benchG = new THREE.Group();
+  benchG.position.set(benchX, FY, benchZ);
+  benchG.rotation.y = benchYaw;
+  const bSeat = new THREE.Mesh(box(1.24, 0.06, 0.46, 0, 0.46, 0, 0, 0, 0, '#8d7455', 0.06), materials.drift);
+  const bBack = new THREE.Mesh(box(1.24, 0.34, 0.05, 0, 0.78, -0.22, -0.14, 0, 0, '#846c4f', 0.06), materials.drift);
+  const bMat = new THREE.Mesh(box(1.06, 0.03, 0.40, 0, 0.50, 0.01, 0, 0, 0, '#baa476', 0.07), materials.weave);
+  benchG.add(bSeat, bBack, bMat);
+  for (const lx of [-0.48, 0.48]) {
+    benchG.add(new THREE.Mesh(box(0.07, 0.46, 0.38, lx, 0.23, 0, 0, 0, 0, '#745e45', 0.05), materials.drift));
+    benchG.add(new THREE.Mesh(box(0.06, 0.42, 0.06, lx, 0.65, -0.21, -0.14, 0, 0, '#745e45', 0.05), materials.drift));
+  }
+  group.add(benchG);
+
+  // Wooden boarding gangplank (跳板) from sandy shore directly onto the raft deck
+  const gpCount = 9;
+  for (let i = 0; i < gpCount; i++) {
+    const t = i / (gpCount - 1);
+    const gx = lerp(15.55, 13.86, t);
+    const gy = lerp(0.96, C.raft.deckY + 0.02, t);
+    const gz = lerp(9.42, 10.22, t);
+    const tread = box(0.24, 0.042, 0.72, gx, gy, gz, 0, -0.44, 0, i % 2 === 0 ? '#877156' : '#7a664d', 0.07);
+    bag.add('drift', tread);
+  }
+  for (const off of [-0.26, 0.26]) {
+    bagStrut(
+      bag,
+      'drift',
+      new THREE.Vector3(15.62, 0.92, 9.40 + off),
+      new THREE.Vector3(13.84, C.raft.deckY - 0.02, 10.24 + off),
+      0.044,
+      '#79644b',
+      5,
+      0.06
+    );
+  }
+
+  // Shore driftwood lantern post on the fine sand beside the bench & mooring rock
+  bagStrut(bag, 'drift', new THREE.Vector3(C.shoreLamp.x, FY - 0.15, C.shoreLamp.z), new THREE.Vector3(C.shoreLamp.x, C.shoreLamp.y + 0.35, C.shoreLamp.z), 0.055, '#806a4f', 6, 0.06);
+  bagStrut(bag, 'drift', new THREE.Vector3(C.shoreLamp.x, C.shoreLamp.y + 0.24, C.shoreLamp.z), new THREE.Vector3(C.shoreLamp.x - 0.34, C.shoreLamp.y + 0.22, C.shoreLamp.z + 0.14), 0.032, '#8b7355', 5, 0.05);
+  const shoreLanternMesh = buildHandLantern(materials, rng, 'refuge-shore-lantern');
+  shoreLanternMesh.scale.setScalar(1.32);
+  shoreLanternMesh.position.set(C.shoreLamp.x - 0.30, C.shoreLamp.y - 0.18, C.shoreLamp.z + 0.12);
+  group.add(shoreLanternMesh);
+  const shoreLight = new THREE.PointLight('#ffb76e', 8.8, 14.0, 1.65);
+  shoreLight.position.set(C.shoreLamp.x - 0.30, C.shoreLamp.y + 0.02, C.shoreLamp.z + 0.12);
+  group.add(shoreLight);
+
+  // Mid-stair wayfinding brass lantern
+  const stairMidLantern = buildHandLantern(materials, rng, 'refuge-stair-mid-lantern');
+  stairMidLantern.scale.setScalar(1.12);
+  stairMidLantern.position.set(S.midMinX + 0.16, S.midY + 0.90, S.midMaxZ - 0.14);
+  group.add(stairMidLantern);
+  const stairMidLight = new THREE.PointLight('#ffb266', 4.8, 8.6, 1.85);
+  stairMidLight.position.set(S.midMinX + 0.16, S.midY + 1.04, S.midMaxZ - 0.14);
+  group.add(stairMidLight);
+
+  // 4) Prominent Mooring Boulder (系缆礁石) with multi-loop rope & sagging hawser to the raft
+  const mr = C.mooringRock;
+  bag.add('rock', stoneBlob({ detail: 3, sx: 0.72, sy: 0.68, sz: 0.66, seed: 8511, jag: 1.65, x: mr.x, y: mr.y, z: mr.z, ry: 0.6, color: '#393f3e', moss: 0.35, wet: 0.85 }));
+  for (let k = 0; k < 4; k++) {
+    const loop = new THREE.TorusGeometry(0.56 - k * 0.03, 0.022, 5, 16);
+    attachColor(loop, '#8e754a', 0.05);
+    loop.rotateX(Math.PI / 2 + (k - 1.5) * 0.06);
+    loop.translate(mr.x, mr.y + 0.12 + k * 0.045, mr.z);
+    bag.add('rope', loop);
+  }
+  const hawser = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(mr.x - 0.42, mr.y + 0.22, mr.z + 0.22),
+    new THREE.Vector3(14.42, 0.34, 9.08),
+    new THREE.Vector3(C.raft.x + 1.12, C.raft.baseY + 0.56, C.raft.z - 1.22),
+  ]);
+  const hawserGeo = new THREE.TubeGeometry(hawser, 16, 0.022, 6, false);
+  attachColor(hawserGeo, '#8f774c', 0.05);
+  bag.add('rope', hawserGeo);
+
+  // 5) Dark half-submerged volcanic reefs ("暗礁") framing the cove & seaward channel
+  const reefRocks = [
+    // [x, y, z, sx, sy, sz, seed]
+    [10.35, 0.18, 11.45, 0.92, 0.56, 0.78, 8601],
+    [10.85, -0.05, 12.15, 0.72, 0.36, 0.64, 8602],
+    [13.45, 0.14, 13.85, 1.05, 0.52, 0.82, 8603],
+    [14.35, -0.08, 13.35, 0.68, 0.32, 0.58, 8604],
+    [16.25, 0.26, 13.15, 1.15, 0.64, 0.92, 8605],
+    [9.45, 0.22, 8.75, 0.85, 0.54, 0.72, 8606],
+    [11.35, 0.06, 7.45, 0.78, 0.38, 0.62, 8607],
+    [8.25, 0.32, 10.65, 1.18, 0.68, 0.95, 8608],
+    [12.05, 0.08, 15.35, 0.98, 0.44, 0.84, 8609],
+    [17.85, 0.38, 12.05, 1.12, 0.72, 0.88, 8610],
+    [10.15, -0.04, 14.15, 0.82, 0.34, 0.74, 8611],
+    [15.45, 0.02, 11.55, 0.64, 0.32, 0.58, 8612],
+    [7.55, 0.18, 12.65, 0.96, 0.48, 0.82, 8613],
+    // Back sheltering rock shoulders on the dry fine-sand cove behind the shore bench
+    [17.85, FY + 0.52, 6.25, 1.35, 1.25, 0.95, 8614],
+    [19.25, FY + 0.68, 7.25, 1.28, 1.42, 1.15, 8615],
+  ];
+  for (const [rx, ry, rz, sx, sy, sz, seed] of reefRocks) {
+    bag.add('rock', stoneBlob({
+      detail: 3,
+      sx,
+      sy,
+      sz,
+      seed,
+      jag: 1.85,
+      x: rx,
+      y: ry,
+      z: rz,
+      ry: seed * 0.37,
+      color: ry < 0.8 ? '#272f31' : '#454842',
+      moss: ry < 0.8 ? 0.12 : 0.38,
+      wet: ry < 0.8 ? 0.95 : 0.65,
+    }));
+  }
+
+  return { shoreLanternMesh, shoreLight, stairMidLantern, stairMidLight };
 }
 
 function buildRopeLadder(materials, rng) {
@@ -6239,6 +6778,7 @@ export function createRefuge(sharedMaterials = {}, textureBundleIn = null) {
   const nookLanternPos = buildNookHangingLantern(bag);
   const landingLantern = buildLandingLantern(bag, rng);
   buildTarpPatch(bag, group, materials);
+  const raftCove = buildRefugeSandCoveAndStairs(bag, group, materials, rng);
   bag.build(materials, group, { cast: true, receive: true });
 
   // Fluttering things (kept out of the merged batch so they can move).
@@ -6399,18 +6939,9 @@ export function createRefuge(sharedMaterials = {}, textureBundleIn = null) {
   });
   group.add(stairGuideCandle.group);
 
-  // Raft, ladder and their mooring rope.
+  // Hand-lashed covered fishing raft moored to the reef boulder in the fine-sand cove.
   const raft = buildRaft(materials, rng);
   group.add(raft.group);
-  group.add(buildRopeLadder(materials, rng));
-  const mooring = new THREE.QuadraticBezierCurve3(
-    new THREE.Vector3(11.55, 0.22, 8.55),
-    new THREE.Vector3(12.9, 0.4, 7.9),
-    new THREE.Vector3(14.06, 0.8, 7.1)
-  );
-  const mooringMesh = new THREE.Mesh(new THREE.TubeGeometry(mooring, 12, 0.018, 4, false), materials.rope);
-  mooringMesh.name = 'refuge-mooring-rope';
-  group.add(mooringMesh);
 
   // Candle lantern on the table: the hero warm light on this side of the bay.
   const candle = createFlame(materials, new THREE.Vector3(table.lantern.x, table.lantern.y, table.lantern.z), rng, {
@@ -6560,12 +7091,44 @@ export function createRefuge(sharedMaterials = {}, textureBundleIn = null) {
       g.rotation.x = Math.cos(t * 0.55 + p * 1.2) * 0.014 * windAmt;
     }
 
-    // Raft bobbing on the swell, mast swaying.
-    raft.group.position.y = raftBaseY + Math.sin(t * 0.72) * 0.1 + Math.sin(t * 1.13 + 1.2) * 0.045;
-    raft.group.rotation.z = Math.sin(t * 0.61) * 0.032 + windAmt * 0.008;
-    raft.group.rotation.x = Math.sin(t * 0.83 + 0.7) * 0.024;
-    raft.mast.rotation.z = Math.sin(t * 0.9 + 2.0) * 0.03 * windAmt;
-    raft.mast.rotation.x = Math.cos(t * 0.72 + 0.4) * 0.02 * windAmt;
+    // Hand-lashed fishing raft gentle sheltered-cove swell bobbing + canvas flutter + lantern sway.
+    raft.group.position.y = raftBaseY + Math.sin(t * 0.68) * 0.036 + Math.sin(t * 1.15 + 1.1) * 0.016;
+    raft.group.rotation.z = Math.sin(t * 0.58) * 0.012 + windAmt * 0.004;
+    raft.group.rotation.x = Math.sin(t * 0.78 + 0.7) * 0.010;
+    if (raft.lanternPivot) {
+      raft.lanternPivot.rotation.z = Math.sin(t * 1.35 + 0.4) * (0.04 + 0.025 * windAmt);
+      raft.lanternPivot.rotation.x = Math.cos(t * 1.12 + 1.2) * (0.03 + 0.018 * windAmt);
+    }
+    const rFl = 0.92 + Math.sin(t * 8.1 + 0.4) * 0.045 + Math.sin(t * 17.4 + 1.1) * 0.025;
+    if (raft.raftLight) raft.raftLight.intensity = 8.8 * rFl;
+    if (raft.raftCanopyGlow) raft.raftCanopyGlow.intensity = 4.4 * rFl;
+    if (raft.raftLantern?.userData?.flame) {
+      raft.raftLantern.userData.flame.scale.setScalar(0.84 + Math.sin(t * 9.2 + 0.6) * 0.12);
+    }
+    if (raftCove?.shoreLight) raftCove.shoreLight.intensity = 8.4 * rFl;
+    if (raftCove?.stairMidLight) raftCove.stairMidLight.intensity = 4.6 * rFl;
+    if (raft.canopy) {
+      const { geo: cGeo, baseY: cBaseY, segX: cSegX, segZ: cSegZ, stride: cStride } = raft.canopy;
+      const cPosAttr = cGeo.attributes.position;
+      for (let iz = 0; iz <= cSegZ; iz++) {
+        const v = iz / cSegZ;
+        const envZ = Math.sin(v * Math.PI);
+        for (let ix = 0; ix <= cSegX; ix++) {
+          const u = ix / cSegX;
+          const envX = Math.sin(u * Math.PI * 2.0) ** 2;
+          const idx = iz * cStride + ix;
+          const breath =
+            (Math.sin(t * 2.3 + u * 5.6 + v * 3.9) * 0.018 +
+              Math.sin(t * 5.1 - u * 7.8 + v * 6.2) * 0.007) *
+            (0.35 + windAmt * 0.72) *
+            envZ *
+            (0.28 + 0.72 * envX);
+          cPosAttr.setY(idx, cBaseY[idx] + breath);
+        }
+      }
+      cPosAttr.needsUpdate = true;
+    }
+    raft.raftEaveDrips?.update(dt, (0.78 + windAmt * 0.42) * rain);
 
     // Fire embers.
     fireGlow.material.opacity = (0.15 + Math.sin(t * 7.7) * 0.03 + Math.sin(t * 13.1 + 0.7) * 0.02) * (1 - rain * 0.2) + flashAmt * 0.04;
@@ -6575,7 +7138,9 @@ export function createRefuge(sharedMaterials = {}, textureBundleIn = null) {
     center: new THREE.Vector3(18.4, LEDGE_Y, 3.05),
     bed: new THREE.Vector3(bed.x, bed.top, bed.z),
     candle: new THREE.Vector3(table.lantern.x, table.lantern.y, table.lantern.z),
-    raft: new THREE.Vector3(12.0, raftBaseY, 8.2),
+    raft: new THREE.Vector3(REFUGE_RAFT_COVE.raft.x, raftBaseY, REFUGE_RAFT_COVE.raft.z),
+    raftLamp: new THREE.Vector3(REFUGE_RAFT_COVE.raft.lamp.x, REFUGE_RAFT_COVE.raft.lamp.y, REFUGE_RAFT_COVE.raft.lamp.z),
+    refugeShoreLamp: new THREE.Vector3(REFUGE_RAFT_COVE.shoreLamp.x, REFUGE_RAFT_COVE.shoreLamp.y, REFUGE_RAFT_COVE.shoreLamp.z),
     landing: new THREE.Vector3(15.2, LEDGE_Y, 3.0),
     // New levels.
     midCenter: new THREE.Vector3(19.9, MID_Y, 6.9),
