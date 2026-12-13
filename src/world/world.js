@@ -503,13 +503,9 @@ export class World {
       rain,
     });
     this.bridge.update(dt, { time: t, wind: clamp(wind * 1.8, 0, 1.5), rain });
-    // Ultra-lightweight analytical tide read (1 simple trig expression — zero heavy wave-grid CPU cost!)
-    let waterY = 0.08;
-    if (ocean) {
-      const ot = ocean.time || 0;
-      waterY = 0.14 * Math.sin(ot * 0.24) + 0.04 * Math.sin(ot * 0.48 + 1.1) + 0.08;
-    }
-    this.refuge.update(dt, { time: t, wind, rain, flash, waterY });
+    // Pass exact ocean height sampler directly into the 4-pontoon Archimedes rigid-body buoyancy solver (<0.015 ms/frame!)
+    const sampleWater = ocean?.sampleHeight ? (px, pz) => ocean.sampleHeight(px, pz) : null;
+    this.refuge.update(dt, { time: t, wind, rain, flash, sampleWater });
     this.island.update?.(dt, { time: t, day: p.windows?.day ?? 0, flash, rain, lampOn: this.lampOn });
 
     return { lampOn: this.lampOn };

@@ -7169,11 +7169,29 @@ export function createRefuge(sharedMaterials = {}, textureBundleIn = null) {
   const herbCount = herbs.length;
   const vineCount = vines.length;
   const raftBaseY = raft.baseY;
-  let raftHeaveY = raftBaseY;
+  // 4-Pontoon Archimedes Rigid-Body Buoyancy Solver state (Unreal BuoyancyComponent / Unity Crest style)
+  // Pontoons sit at the 4 corners of the 15-log buoyancy raft; equilibrium = 50% round-log immersion!
+  const RAFT_PONTOONS = [
+    { lx: -1.25, lz: -1.70 },
+    { lx:  1.25, lz: -1.70 },
+    { lx: -1.25, lz:  1.70 },
+    { lx:  1.25, lz:  1.70 },
+  ];
+  const raftCenterX = REFUGE_RAFT_COVE.raft.x;
+  const raftCenterZ = REFUGE_RAFT_COVE.raft.z;
+  let raftHeaveY = raftBaseY + 0.08;
+  let raftVy = 0;
   let raftRoll = 0;
+  let raftVRoll = 0;
   let raftPitch = 0;
+  let raftVPitch = 0;
+  let raftWaterInit = false;
+  const prevPontoonWater = [0.08, 0.08, 0.08, 0.08];
+  let lastRaftAccelY = 0;
+  let lastAvgWaterY = 0.08;
+  let lastAvgSubmersion = 0.5;
 
-  const update = (dt, { time, wind = 0.7, rain = 0.8, flash = 0, waterY = 0, waterSlopeX = 0, waterSlopeZ = 0 } = {}) => {
+  const update = (dt, { time, wind = 0.7, rain = 0.8, flash = 0, sampleWater = null } = {}) => {
     clock += dt;
     const t = time == null ? clock : time;
     const windAmt = clamp(wind, 0, 1.6);
@@ -7255,30 +7273,108 @@ export function createRefuge(sharedMaterials = {}, textureBundleIn = null) {
       g.rotation.x = Math.cos(t * 0.55 + p * 1.2) * 0.014 * windAmt;
     }
 
-    // Lightweight analytical buoyancy simulation (zero heavy physics / wave-grid overhead!):
-    // Combines the cove's slow tide height with a natural heavy-timber buoyant dip-and-rise + gentle cradle roll/pitch!
-    const safeTideY = Number.isFinite(waterY) ? waterY : 0.08;
-    const buoyBob =
-      Math.sin(t * 1.12) * 0.052 +
-      Math.sin(t * 1.84 + 0.95) * 0.022 +
-      Math.sin(t * 0.48 + 2.1) * 0.018;
-    const targetRaftY = raftBaseY + safeTideY + buoyBob;
-    const heaveAlpha = 1 - Math.exp(-2.6 * Math.max(0.001, dt));
-    const tiltAlpha = 1 - Math.exp(-2.2 * Math.max(0.001, dt));
-    raftHeaveY += (targetRaftY - raftHeaveY) * heaveAlpha;
+    // 4-Pontoon Archimedes Rigid-Body Buoyancy + Gravity + Hydrodynamic Drag (Semi-Implicit Euler, 4 sub-steps):
+    // - Submerged > 50% of round log draft -> strong upward Archimedes acceleration (> 1g -> rapid lift!)
+    // - Submerged < 50% as wave trough/tide drops -> real downward gravity (-9.81 m/s^2) settles the boat naturally!
+    // - Differential corner forces generate authentic pitch & roll torques in exact sync with the rendered waves!
+    const clampedDt = Math.min(0.05, Math.max(0.001, dt));
+    const curWater = [0.08, 0.08, 0.08, 0.08];
+    let avgW = 0;
+    for (let i = 0; i < 4; i++) {
+      const p = RAFT_PONTOONS[i];
+      const wx = raftCenterX + p.lx;
+      const wz = raftCenterZ + p.lz;
+      const wh = sampleWater ? sampleWater(wx, wz) : 0.08;
+      curWater[i] = Number.isFinite(wh) ? wh : 0.08;
+      avgW += curWater[i] * 0.25;
+    }
+    lastAvgWaterY = avgW;
+
+    if (!raftWaterInit) {
+      // Snap cleanly to initial static waterline equilibrium (50% log immersion: log center local -0.02 at avgW)
+      raftHeaveY = avgW + 0.02;
+      raftVy = 0;
+      raftRoll = 0;
+      raftVRoll = 0;
+      raftPitch = 0;
+      raftVPitch = 0;
+      for (let i = 0; i < 4; i++) prevPontoonWater[i] = curWater[i];
+      raftWaterInit = true;
+    }
+
+    const waterVel = [0, 0, 0, 0];
+    for (let i = 0; i < 4; i++) {
+      waterVel[i] = clamp((curWater[i] - prevPontoonWater[i]) / clampedDt, -2.5, 2.5);
+    }
+
+    const G = 9.81;              // real gravitational acceleration (m/s^2)
+    const LOG_BOTTOM_LOCAL = -0.125; // bottom of the 15 round buoyancy logs (55% lower logs immersed, upper 45% always visible!)
+    const DRAFT_HEIGHT = 0.24;   // full diameter of the round log bundle (50% = 0.12 m equilibrium draft!)
+    const I_ROLL = 1.65;         // roll moment of inertia (normalized to mass = 1)
+    const I_PITCH = 2.45;        // pitch moment of inertia
+    const SUB_STEPS = 4;
+    const subDt = clampedDt / SUB_STEPS;
+
+    let finalAy = 0;
+    let finalSub = 0.5;
+    for (let step = 0; step < SUB_STEPS; step++) {
+      const frac = (step + 1) / SUB_STEPS;
+      let totalFy = 0;
+      let torqueRoll = 0;
+      let torquePitch = 0;
+      let subSum = 0;
+
+      for (let i = 0; i < 4; i++) {
+        const p = RAFT_PONTOONS[i];
+        const wH = prevPontoonWater[i] + (curWater[i] - prevPontoonWater[i]) * frac;
+        // Pontoon bottom world Y accounting for live boat heave + pitch + roll
+        const pBottomY = raftHeaveY + LOG_BOTTOM_LOCAL + p.lz * raftPitch - p.lx * raftRoll;
+        const pVelY = raftVy + p.lz * raftVPitch - p.lx * raftVRoll;
+        const depth = wH - pBottomY;
+        const subRatio = depth <= 0 ? 0 : depth / DRAFT_HEIGHT;
+        subSum += subRatio * 0.25;
+
+        // Archimedes upward buoyancy force:
+        //   subRatio = 0.0 -> 0 (pure -9.81 m/s^2 gravity fall!)
+        //   subRatio = 0.5 -> G/4 per pontoon (exact equilibrium: half of round logs immersed!)
+        //   subRatio > 0.5 -> brisk upward buoyancy acceleration lifts boat promptly onto crests!
+        let fBuoy = 0;
+        if (subRatio > 0) {
+          const factor = subRatio <= 0.5 ? subRatio * 2.0 : 1.0 + (subRatio - 0.5) * 3.2;
+          fBuoy = (G * 0.25) * Math.min(6.5, factor);
+        }
+
+        // Hydrodynamic drag (linear + quadratic water resistance scaled by submerged contact)
+        const vRel = pVelY - waterVel[i] * 0.50;
+        const dragContact = clamp(subRatio, 0, 1.35);
+        const fDrag = -dragContact * (3.2 * vRel + 1.6 * vRel * Math.abs(vRel)) * 0.25;
+
+        const fNet = fBuoy + fDrag;
+        totalFy += fNet;
+        torqueRoll += -p.lx * fNet;
+        torquePitch += p.lz * fNet;
+      }
+
+      // Semi-implicit Symplectic Euler integration: F_buoy + F_drag - m*g = m*a_y
+      finalAy = totalFy - G;
+      finalSub = subSum;
+      raftVy += finalAy * subDt;
+      raftHeaveY += raftVy * subDt;
+
+      // Angular integration with water rotational damping & gentle comfort clamp
+      const aRoll = torqueRoll / I_ROLL - 4.4 * raftVRoll;
+      const aPitch = torquePitch / I_PITCH - 4.4 * raftVPitch;
+      raftVRoll += aRoll * subDt;
+      raftVPitch += aPitch * subDt;
+      raftRoll = clamp(raftRoll + raftVRoll * subDt, -0.068, 0.068);
+      raftPitch = clamp(raftPitch + raftVPitch * subDt, -0.058, 0.058);
+    }
+
+    for (let i = 0; i < 4; i++) prevPontoonWater[i] = curWater[i];
+    lastRaftAccelY = finalAy;
+    lastAvgSubmersion = finalSub;
+
     raft.group.position.y = raftHeaveY;
-    const targetRoll = clamp(
-      Math.sin(t * 0.92 + 0.4) * 0.017 + Math.sin(t * 1.62 + 1.3) * 0.007 + windAmt * 0.003,
-      -0.026,
-      0.026
-    );
-    const targetPitch = clamp(
-      Math.sin(t * 0.78 + 1.7) * 0.014 + Math.sin(t * 1.44 + 0.5) * 0.006,
-      -0.022,
-      0.022
-    );
-    raftRoll += (targetRoll - raftRoll) * tiltAlpha;
-    raftPitch += (targetPitch - raftPitch) * tiltAlpha;
     raft.group.rotation.z = raftRoll;
     raft.group.rotation.x = raftPitch;
     if (raft.lanternPivot) {
@@ -7376,7 +7472,16 @@ export function createRefuge(sharedMaterials = {}, textureBundleIn = null) {
     group,
     update,
     getRaftDeltaY: () => raftHeaveY - raftBaseY,
-    getRaftMotion: () => ({ deltaY: raftHeaveY - raftBaseY, roll: raftRoll, pitch: raftPitch }),
+    getRaftMotion: () => ({
+      deltaY: raftHeaveY - raftBaseY,
+      y: raftHeaveY,
+      vy: raftVy,
+      ay: lastRaftAccelY,
+      waterY: lastAvgWaterY,
+      submersion: lastAvgSubmersion,
+      roll: raftRoll,
+      pitch: raftPitch,
+    }),
     anchors,
     lights: {
       candle: candle.light,
