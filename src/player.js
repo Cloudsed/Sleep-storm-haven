@@ -61,7 +61,13 @@ export class Player {
         e.preventDefault();
         return;
       }
-      if (k === 'c' || e.code === 'ControlLeft' || e.code === 'ControlRight') {
+      if (k === 'c') {
+        this.crouchToggled = !this.crouchToggled;
+        this.crouching = this.crouchToggled;
+        e.preventDefault();
+        return;
+      }
+      if (e.code === 'ControlLeft' || e.code === 'ControlRight') {
         this.crouching = true;
         e.preventDefault();
         return;
@@ -73,12 +79,13 @@ export class Player {
     });
     addEventListener('keyup', (e) => {
       const k = e.key.toLowerCase();
-      if (k === 'c' || e.code === 'ControlLeft' || e.code === 'ControlRight') this.crouching = false;
+      if (e.code === 'ControlLeft' || e.code === 'ControlRight') this.crouching = !!this.crouchToggled;
       this.keys.delete(k);
     });
     addEventListener('blur', () => {
       this.keys.clear();
       this.crouching = false;
+      this.crouchToggled = false;
     });
 
     document.addEventListener('pointerlockchange', () => {
@@ -297,6 +304,32 @@ export class Player {
     let moveX = 0;
     let moveZ = 0;
     let speed = 0;
+    // Allow seamless walking & crouching directly from a seated position (e.g. inside the boat!)
+    // when the player presses WASD or C (crouch), smoothly releasing the seat right in place.
+    const wantsMove =
+      this.keys.has('w') ||
+      this.keys.has('s') ||
+      this.keys.has('a') ||
+      this.keys.has('d') ||
+      this.keys.has('arrowup') ||
+      this.keys.has('arrowdown') ||
+      this.keys.has('arrowleft') ||
+      this.keys.has('arrowright');
+    if (this.seated && (wantsMove || this.crouching)) {
+      const hereSurf = surfaceAt(this.position.x, this.position.z, this.groundY);
+      if (hereSurf) {
+        const keepCrouch = this.crouching;
+        this.seated = false;
+        this.externalReturn = null;
+        this.groundY = hereSurf.y;
+        this.standingEyeY = hereSurf.y + this.standHeight;
+        this.eyeY = this.camera.position.y;
+        if (keepCrouch) {
+          this.crouching = true;
+          this.crouchAmount = 0.85;
+        }
+      }
+    }
     if (!this.seated) {
       const forward = (this.keys.has('w') || this.keys.has('arrowup') ? 1 : 0) - (this.keys.has('s') || this.keys.has('arrowdown') ? 1 : 0);
       const strafe = (this.keys.has('d') || this.keys.has('arrowright') ? 1 : 0) - (this.keys.has('a') || this.keys.has('arrowleft') ? 1 : 0);
@@ -373,7 +406,7 @@ export class Player {
         this.justLanded = true;
       }
     }
-    const crouchDrop = this.crouchAmount * 0.42;
+    const crouchDrop = this.crouchAmount * 0.62;
 
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.y);
     this.bobPhase += horizSpeed * dt * 7.4;

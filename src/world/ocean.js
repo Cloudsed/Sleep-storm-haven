@@ -153,8 +153,8 @@ const vertexShader = /* glsl */ `
     // so the sea never slices through the island or floods the moored raft deck;
     // gentle rhythmic tidal swell remains so the raft visibly rides up and down.
     float shelter = mix(0.26, 1.0, smoothstep(8.0, 26.0, islandDist));
-    float coveDist = length(p - vec2(11.95, 10.85));
-    float coveShelter = mix(0.24, 1.0, smoothstep(3.8, 12.5, coveDist));
+    float coveDist = length(p - vec2(11.45, 11.25));
+    float coveShelter = mix(0.22, 1.0, smoothstep(4.2, 13.0, coveDist));
     shelter *= coveShelter;
     float farFade = 1.0 - smoothstep(620.0, 2400.0, camDist);
 
@@ -211,8 +211,8 @@ const vertexShader = /* glsl */ `
     float n4 = vnoise(p * 1.9 + vec2(uTime * 0.22, -uTime * 0.18));
     disp.y += (n1 - 0.5) * roughAmp * 1.7 + (n2 - 0.5) * roughAmp * 0.72
       + (n3 - 0.5) * roughAmp * 0.30 + (n4 - 0.5) * roughAmp * 0.12;
-    // Slow rhythmic ocean tide cycle so shore & floating raft visibly heave with rising water.
-    float tideWave = (0.20 * sin(uTime * 0.16) + 0.07 * sin(uTime * 0.37 + 1.2)) * farFade;
+    // Gentle slow rhythmic ocean tide cycle that never drains the cove dry (boat always stays deeply afloat).
+    float tideWave = (0.14 * sin(uTime * 0.24) + 0.04 * sin(uTime * 0.48 + 1.1) + 0.08) * farFade;
     disp.y += tideWave;
 
     wp.x += disp.x;
@@ -742,11 +742,11 @@ export class StormOcean {
     };
     const islandDist = Math.hypot(x, z);
     let shelter = 0.26 + 0.74 * smoothstep(8.0, 26.0, islandDist);
-    const coveDist = Math.hypot(x - 11.95, z - 10.85);
-    shelter *= 0.24 + 0.76 * smoothstep(3.8, 12.5, coveDist);
+    const coveDist = Math.hypot(x - 11.45, z - 11.25);
+    shelter *= 0.22 + 0.78 * smoothstep(4.2, 13.0, coveDist);
     const storm = this.smoothStorm;
     const t = this.time;
-    let y = 0.20 * Math.sin(t * 0.16) + 0.07 * Math.sin(t * 0.37 + 1.2);
+    let y = 0.14 * Math.sin(t * 0.24) + 0.04 * Math.sin(t * 0.48 + 1.1) + 0.08;
     for (let i = 0; i < this.waveA.length; i++) {
       const wA = this.waveA[i];
       const wB = this.waveB[i];

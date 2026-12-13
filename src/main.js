@@ -277,6 +277,9 @@ function frame(now) {
     player.setBridgeState({ amount: bridgeSample.fade ?? 0, lift: bridgeSample.lift, roll: bridgeSample.roll * 1.35 });
   }
   player.update(dt, { time: elapsed, storm: activeScene.weather.storm });
+  if (!player.seated && currentSitSpot) {
+    currentSitSpot = null;
+  }
   if (player.justLanded) {
     const inside =
       player.groundY < UPPER_DECK_Y - 0.5 &&
@@ -391,17 +394,17 @@ function frame(now) {
     let raftTarget = 0;
     const onRefugeRaftZone =
       player.groundY < 4.6 &&
-      player.position.x > 9.8 &&
-      player.position.x < 20.4 &&
+      player.position.x > 9.2 &&
+      player.position.x < 22.8 &&
       player.position.z > 5.0 &&
-      player.position.z < 13.8;
+      player.position.z < 16.8;
     if (onRefugeRaftZone) {
       raftTarget = player.groundY <= 2.4 ? 1.0 : clamp(1.0 - (player.groundY - 2.4) / 2.2, 0.25, 1.0);
     }
     const onRaftDeck =
       player.seated && (currentSitSpot?.id === 'raftSeaSeat' || currentSitSpot?.id === 'raftCabinSeat')
         ? 1
-        : player.position.x < 13.8 && player.groundY < 1.15
+        : player.position.x < 13.4 && player.groundY < 1.15
           ? 1
           : 0;
     if (Math.abs(raftTarget - raftAudioAmt) > 0.02 || (raftTarget > 0.05 && frameCount % 12 === 0)) {

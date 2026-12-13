@@ -2041,35 +2041,27 @@ function buildBoulder(bag) {
 
 /** Broken shoulders and buttresses that carry the shelf and meet the sea. */
 function buildBoulderShoulders(bag) {
-  // Buttress under the western lip of the ledge: the shelf is not floating.
+  // Grounded buttresses under the northern/western ledge — deeply rooted below seabed, clear of the fine-sand cove & boat channel.
   bag.add(
     'rock',
-    stoneBlob({ detail: 3, sx: 2.2, sy: 3.0, sz: 2.5, seed: 41.7, jag: 1.9, x: 16.1, y: 2.8, z: 3.5, ry: 0.5, color: '#4c4c45', moss: 0.35, wet: 0.5 })
+    stoneBlob({ detail: 3, sx: 2.2, sy: 4.2, sz: 2.4, seed: 41.7, jag: 1.9, x: 16.2, y: 1.6, z: 3.4, ry: 0.5, color: '#4c4c45', moss: 0.35, wet: 0.5 })
   );
   bag.add(
     'rock',
-    stoneBlob({ detail: 3, sx: 1.6, sy: 3.0, sz: 1.5, seed: 8.3, jag: 2.2, x: 16.8, y: 2.5, z: 5.9, ry: 1.2, color: '#474740', moss: 0.25, wet: 0.55 })
+    stoneBlob({ detail: 3, sx: 1.5, sy: 3.8, sz: 1.35, seed: 8.3, jag: 2.1, x: 17.4, y: 1.6, z: 5.2, ry: 1.2, color: '#474740', moss: 0.25, wet: 0.55 })
   );
   bag.add(
     'rock',
-    stoneBlob({ detail: 3, sx: 1.35, sy: 2.7, sz: 1.25, seed: 57.1, jag: 2.0, x: 16.1, y: 2.1, z: 0.8, ry: 2.3, color: '#45453e', moss: 0.2, wet: 0.5 })
+    stoneBlob({ detail: 3, sx: 1.35, sy: 3.6, sz: 1.25, seed: 57.1, jag: 2.0, x: 16.1, y: 1.4, z: 0.8, ry: 2.3, color: '#45453e', moss: 0.2, wet: 0.5 })
   );
-  // Sea-level stacks around the giant's foot, roaring white water between them.
+  // Deeply rooted sea-level stacks around the giant's east/north foot (extending down below y = -2.5 so nothing floats).
   bag.add(
     'rock',
-    stoneBlob({ detail: 3, sx: 2.6, sy: 2.5, sz: 2.3, seed: 12.9, jag: 2.4, x: 25.0, y: 0.35, z: 4.6, ry: 0.8, color: '#3f4039', moss: 0.1, wet: 0.75 })
-  );
-  bag.add(
-    'rock',
-    stoneBlob({ detail: 3, sx: 1.9, sy: 1.9, sz: 2.2, seed: 30.5, jag: 2.6, x: 23.6, y: 0.1, z: 0.2, ry: 1.6, color: '#3b3c36', moss: 0, wet: 0.8 })
+    stoneBlob({ detail: 3, sx: 2.6, sy: 3.2, sz: 2.3, seed: 12.9, jag: 2.4, x: 25.0, y: -0.35, z: 4.6, ry: 0.8, color: '#3f4039', moss: 0.1, wet: 0.75 })
   );
   bag.add(
     'rock',
-    stoneBlob({ detail: 3, sx: 1.6, sy: 2.6, sz: 1.5, seed: 22.4, jag: 2.2, x: 18.0, y: 0.15, z: 8.0, ry: 2.6, color: '#3d3e37', moss: 0.15, wet: 0.8 })
-  );
-  bag.add(
-    'rock',
-    stoneBlob({ detail: 2, sx: 1.2, sy: 1.3, sz: 1.3, seed: 5.5, jag: 2.4, x: 14.6, y: -0.15, z: 7.7, ry: 0.3, color: '#393a34', moss: 0, wet: 0.85 })
+    stoneBlob({ detail: 3, sx: 1.9, sy: 2.8, sz: 2.2, seed: 30.5, jag: 2.6, x: 23.6, y: -0.5, z: 0.2, ry: 1.6, color: '#3b3c36', moss: 0, wet: 0.8 })
   );
   // A broken spur on the north face, high enough to frame the peak.
   bag.add(
@@ -4257,11 +4249,11 @@ function buildRaft(materials, rng) {
   // Port sideboard (-X, full length)
   driftGeos.push(box(0.075, 0.44, fullL - 0.14, -halfW + 0.04, deckLocalY + 0.18, 0, 0, 0, 0.12, '#755f46', 0.06));
   driftGeos.push(strut(new THREE.Vector3(-halfW + 0.01, gunwaleTopY, -halfL + 0.08), new THREE.Vector3(-halfW + 0.01, gunwaleTopY, halfL - 0.08), 0.048, '#8d7555', 6, 0.05));
-  // Starboard sideboard (+X) with neat boarding step notch at z = -1.75..-1.05 for the gangplank
-  driftGeos.push(box(0.075, 0.44, 0.42, halfW - 0.04, deckLocalY + 0.18, -halfL + 0.28, 0, 0, -0.12, '#755f46', 0.06));
-  driftGeos.push(box(0.075, 0.18, 0.78, halfW - 0.04, deckLocalY + 0.06, -1.42, 0, 0, -0.08, '#755f46', 0.06));
-  driftGeos.push(box(0.075, 0.44, 3.16, halfW - 0.04, deckLocalY + 0.18, 0.56, 0, 0, -0.12, '#755f46', 0.06));
-  driftGeos.push(strut(new THREE.Vector3(halfW - 0.01, gunwaleTopY, -1.04), new THREE.Vector3(halfW - 0.01, gunwaleTopY, halfL - 0.08), 0.048, '#8d7555', 6, 0.05));
+  // Starboard sideboard (+X) with wide 1.15 m boarding cutout at local z = -2.05..-0.90 flush with the big boarding pier!
+  driftGeos.push(box(0.075, 0.44, 0.22, halfW - 0.04, deckLocalY + 0.18, -halfL + 0.14, 0, 0, -0.12, '#755f46', 0.06));
+  driftGeos.push(box(0.075, 0.14, 1.15, halfW - 0.04, deckLocalY + 0.04, -1.48, 0, 0, -0.06, '#755f46', 0.06));
+  driftGeos.push(box(0.075, 0.44, 3.06, halfW - 0.04, deckLocalY + 0.18, 0.62, 0, 0, -0.12, '#755f46', 0.06));
+  driftGeos.push(strut(new THREE.Vector3(halfW - 0.01, gunwaleTopY, -0.90), new THREE.Vector3(halfW - 0.01, gunwaleTopY, halfL - 0.08), 0.048, '#8d7555', 6, 0.05));
   // Bow (-Z) & Stern (+Z) solid flared transom coamings
   driftGeos.push(box(halfW * 1.96, 0.44, 0.075, 0, deckLocalY + 0.18, -halfL + 0.08, -0.14, 0, 0, '#725d44', 0.06));
   driftGeos.push(box(halfW * 1.96, 0.44, 0.075, 0, deckLocalY + 0.18, halfL - 0.08, 0.14, 0, 0, '#725d44', 0.06));
@@ -4629,16 +4621,16 @@ function buildRefugeSandCoveAndStairs(bag, group, materials, rng) {
   const C = REFUGE_RAFT_COVE;
   const FY = C.floorY;
 
-  // 1) Sculpted fine-sand beach cove mesh (56×56) with dry-to-wet sand colour gradient
-  const seg = 56;
-  const minX = 11.4, maxX = 21.8, minZ = 4.2, maxZ = 14.2;
+  // 1) Spacious sculpted crescent fine-sand beach cove mesh (72×72) with deep -1.85 m boat basin on the west!
+  const seg = 72;
+  const minX = 10.0, maxX = 23.6, minZ = 4.2, maxZ = 17.8;
   const pos = [];
   const uvs = [];
   const cols = [];
   const idx = [];
   const dryCol = new THREE.Color('#e6d2ae');
   const dampCol = new THREE.Color('#a49173');
-  const wetCol = new THREE.Color('#514b41');
+  const wetCol = new THREE.Color('#3b3c37');
   const tmp = new THREE.Color();
   for (let iz = 0; iz <= seg; iz++) {
     const vz = iz / seg;
@@ -4647,13 +4639,13 @@ function buildRefugeSandCoveAndStairs(bag, group, materials, rng) {
       const vx = ix / seg;
       const x = lerp(minX, maxX, vx);
       const baseH = refugeSandHeightAt(x, z);
-      const micro = (fbm2(x * 1.4 + 9.2, z * 1.4 - 3.7, 3) - 0.5) * 0.045;
+      const micro = (fbm2(x * 1.4 + 9.2, z * 1.4 - 3.7, 3) - 0.5) * 0.042;
       const y = baseH + micro;
       pos.push(x, y, z);
       uvs.push((x - minX) * 0.55, (z - minZ) * 0.55);
-      // Warm dry fine sand under the overhanging refuge ledge, darker wet sand toward waterline
+      // Warm dry golden fine sand across the spacious cove, darker wet sand toward waterline & deep basin
       const dryWeight = clamp((y - 0.62) / 0.52, 0, 1);
-      const wetWeight = clamp((0.68 - y) / 0.72, 0, 1);
+      const wetWeight = clamp((0.68 - y) / 0.85, 0, 1);
       tmp.copy(dampCol).lerp(dryCol, dryWeight).lerp(wetCol, wetWeight);
       const grain = 0.94 + (fbm2(x * 3.1, z * 3.1, 2) - 0.5) * 0.14;
       cols.push(tmp.r * grain, tmp.g * grain, tmp.b * grain);
@@ -4680,15 +4672,13 @@ function buildRefugeSandCoveAndStairs(bag, group, materials, rng) {
   sandMesh.receiveShadow = true;
   group.add(sandMesh);
 
-  // 2) Walkable 2-flight coastal driftwood staircase descending from banana-leaf shelter boardwalk
-  // Gate entry deck linking west boardwalk edge (x=15.35) to stair top (x=14.08)
-  plankDeck(bag, { minX: S.upperMinX, maxX: 15.42, minZ: S.gateMinZ, maxZ: S.gateMaxZ, y: LEDGE_Y + 0.03, seed: 8401, axis: 'x' });
-  supportPole(bag, S.upperMinX + 0.08, S.gateMinZ + 0.08, 0.2, LEDGE_Y - 0.12, 0.068, 8402);
-  supportPole(bag, S.upperMinX + 0.08, S.gateMaxZ - 0.08, 0.2, LEDGE_Y - 0.12, 0.068, 8403);
-  ropeRail(bag, S.upperMinX, S.gateMinZ, 15.35, S.gateMinZ, LEDGE_Y, 0.92, 8404, 2);
-  ropeRail(bag, S.upperMinX, S.gateMinZ, S.upperMinX, S.gateMaxZ, LEDGE_Y, 0.92, 8405, 1);
+  // 2) Redesigned wide, 100% unobstructed 2-flight coastal driftwood staircase (zero rock clipping!)
+  // Gate entry deck seamlessly extending off our widened west coastal boardwalk
+  plankDeck(bag, { minX: S.upperMinX, maxX: S.upperMaxX + 0.18, minZ: S.gateMinZ, maxZ: S.gateMaxZ, y: LEDGE_Y + 0.04, seed: 8401, axis: 'x' });
+  supportPole(bag, S.upperMinX + 0.10, S.gateMaxZ - 0.10, -2.2, LEDGE_Y - 0.12, 0.068, 8403);
+  lowWoodRail(bag, S.upperMinX + 0.04, S.gateMinZ, S.upperMinX + 0.04, S.gateMaxZ, LEDGE_Y + 0.04, 8405, 0.78);
 
-  // Upper flight descending south: z = 6.65 -> 9.55, y = 7.75 -> 4.35
+  // Upper flight descending south in clean open air: z = 7.55 -> 11.45, y = 7.75 -> 4.35
   stairRun(bag, {
     axis: 'z',
     x0: S.upperMinX,
@@ -4697,29 +4687,31 @@ function buildRefugeSandCoveAndStairs(bag, group, materials, rng) {
     z1: S.upperEndZ,
     yLow: LEDGE_Y + 0.02,
     yHigh: S.midY,
-    steps: 18,
+    steps: 20,
     seed: 8410,
   });
-  // Sloped rope handrails along upper flight
   for (const hx of [S.upperMinX + 0.04, S.upperMaxX - 0.04]) {
-    bagStrut(bag, 'rope', new THREE.Vector3(hx, LEDGE_Y + 0.90, S.upperStartZ), new THREE.Vector3(hx, S.midY + 0.90, S.upperEndZ), 0.016, '#967d52', 4, 0.05);
-    bagStrut(bag, 'rope', new THREE.Vector3(hx, LEDGE_Y + 0.50, S.upperStartZ), new THREE.Vector3(hx, S.midY + 0.50, S.upperEndZ), 0.013, '#8c744b', 4, 0.05);
+    bagStrut(bag, 'drift', new THREE.Vector3(hx, LEDGE_Y + 0.88, S.upperStartZ), new THREE.Vector3(hx, S.midY + 0.88, S.upperEndZ), 0.028, '#9a825a', 5, 0.05);
+    bagStrut(bag, 'rope', new THREE.Vector3(hx, LEDGE_Y + 0.48, S.upperStartZ), new THREE.Vector3(hx, S.midY + 0.48, S.upperEndZ), 0.014, '#8c744b', 4, 0.05);
   }
+  // Clean mid-span grounded stilts placed cleanly along the north edge of the boarding pier (z = 8.42) so the pier floor is 100% obstacle-free!
+  supportPole(bag, S.upperMinX + 0.08, 8.42, -2.2, 6.85, 0.064, 8414);
+  supportPole(bag, S.upperMaxX - 0.08, 8.42, -2.2, 6.85, 0.064, 8415);
 
-  // Mid landing at y = 4.35 m with tall stilts down to the cove sand/sea
+  // Spacious mid viewing landing at y = 4.35 m with grounded stilts & sturdy low wood railings
   plankDeck(bag, { minX: S.midMinX, maxX: S.midMaxX, minZ: S.midMinZ, maxZ: S.midMaxZ, y: S.midY, seed: 8420, axis: 'x' });
   for (const [px, pz, sd] of [
-    [S.midMinX + 0.08, S.midMinZ + 0.08, 8421],
-    [S.midMinX + 0.08, S.midMaxZ - 0.08, 8422],
-    [S.midMaxX - 0.08, S.midMaxZ - 0.08, 8423],
-    [S.midMaxX - 0.08, S.midMinZ + 0.08, 8424],
+    [S.midMinX + 0.10, S.midMinZ + 0.10, 8421],
+    [S.midMinX + 0.10, S.midMaxZ - 0.10, 8422],
+    [S.midMaxX - 0.10, S.midMaxZ - 0.10, 8423],
+    [S.midMaxX - 0.10, S.midMinZ + 0.10, 8424],
   ]) {
-    supportPole(bag, px, pz, -0.4, S.midY - 0.14, 0.068, sd);
+    supportPole(bag, px, pz, -2.2, S.midY - 0.14, 0.068, sd);
   }
-  ropeRail(bag, S.midMinX, S.midMinZ, S.midMinX, S.midMaxZ, S.midY, 0.92, 8425, 1);
-  ropeRail(bag, S.midMinX, S.midMaxZ, S.midMaxX, S.midMaxZ, S.midY, 0.92, 8426, 2);
+  lowWoodRail(bag, S.midMinX + 0.04, S.midMinZ, S.midMinX + 0.04, S.midMaxZ, S.midY, 8425, 0.82);
+  lowWoodRail(bag, S.midMinX + 0.04, S.midMaxZ - 0.04, S.midMaxX - 0.04, S.midMaxZ - 0.04, S.midY, 8426, 0.82);
 
-  // Lower flight turning east underneath the overhanging south shelf: x = 15.48 -> 18.42, y = 4.35 -> 1.24
+  // Lower flight turning east cleanly across the open fine-sand beach: x = 15.80 -> 19.35, y = 4.35 -> 1.24 (ZERO rocks!)
   stairRun(bag, {
     axis: 'x',
     x0: S.lowerStartX,
@@ -4728,131 +4720,139 @@ function buildRefugeSandCoveAndStairs(bag, group, materials, rng) {
     z1: S.lowerMaxZ,
     yLow: S.midY,
     yHigh: FY,
-    steps: 16,
+    steps: 18,
     seed: 8430,
   });
   for (const hz of [S.lowerMinZ + 0.04, S.lowerMaxZ - 0.04]) {
-    bagStrut(bag, 'rope', new THREE.Vector3(S.lowerStartX, S.midY + 0.90, hz), new THREE.Vector3(S.lowerEndX, FY + 0.90, hz), 0.016, '#967d52', 4, 0.05);
-    bagStrut(bag, 'rope', new THREE.Vector3(S.lowerStartX, S.midY + 0.50, hz), new THREE.Vector3(S.lowerEndX, FY + 0.50, hz), 0.013, '#8c744b', 4, 0.05);
+    bagStrut(bag, 'drift', new THREE.Vector3(S.lowerStartX, S.midY + 0.88, hz), new THREE.Vector3(S.lowerEndX, FY + 0.88, hz), 0.028, '#9a825a', 5, 0.05);
+    bagStrut(bag, 'rope', new THREE.Vector3(S.lowerStartX, S.midY + 0.48, hz), new THREE.Vector3(S.lowerEndX, FY + 0.48, hz), 0.014, '#8c744b', 4, 0.05);
   }
-  supportPole(bag, 16.95, S.lowerMaxZ - 0.06, 0.2, 2.72, 0.062, 8434);
-  supportPole(bag, 16.95, S.lowerMinZ + 0.06, 0.2, 2.72, 0.062, 8435);
+  supportPole(bag, 17.55, S.lowerMaxZ - 0.08, 0.6, 2.75, 0.062, 8434);
+  supportPole(bag, 17.55, S.lowerMinZ + 0.08, 0.6, 2.75, 0.062, 8435);
 
-  // 3) Under-house fine-sand cove bench, lantern post & wooden boarding gangplank to the raft
-  // Rustic driftwood bench tucked dry under the banana-leaf refuge ledge (for View 1: refugeCoveSeat)
+  // 3) Spacious fine-sand cove bench (clear south of all stair stilts!), shore lantern & BIG Wooden Boarding Pier!
   const benchX = C.coveSeat.x;
   const benchZ = C.coveSeat.z;
   const benchYaw = Math.atan2(C.coveSeat.look[0] - benchX, C.coveSeat.look[2] - benchZ);
   const benchG = new THREE.Group();
-  benchG.position.set(benchX, FY, benchZ);
+  benchG.position.set(benchX, Math.max(0.75, refugeSandHeightAt(benchX, benchZ)), benchZ);
   benchG.rotation.y = benchYaw;
-  const bSeat = new THREE.Mesh(box(1.24, 0.06, 0.46, 0, 0.46, 0, 0, 0, 0, '#8d7455', 0.06), materials.drift);
-  const bBack = new THREE.Mesh(box(1.24, 0.34, 0.05, 0, 0.78, -0.22, -0.14, 0, 0, '#846c4f', 0.06), materials.drift);
-  const bMat = new THREE.Mesh(box(1.06, 0.03, 0.40, 0, 0.50, 0.01, 0, 0, 0, '#baa476', 0.07), materials.weave);
+  const bSeat = new THREE.Mesh(box(1.36, 0.06, 0.48, 0, 0.46, 0, 0, 0, 0, '#8d7455', 0.06), materials.drift);
+  const bBack = new THREE.Mesh(box(1.36, 0.34, 0.05, 0, 0.78, -0.22, -0.14, 0, 0, '#846c4f', 0.06), materials.drift);
+  const bMat = new THREE.Mesh(box(1.16, 0.03, 0.42, 0, 0.50, 0.01, 0, 0, 0, '#baa476', 0.07), materials.weave);
   benchG.add(bSeat, bBack, bMat);
-  for (const lx of [-0.48, 0.48]) {
+  for (const lx of [-0.52, 0.52]) {
     benchG.add(new THREE.Mesh(box(0.07, 0.46, 0.38, lx, 0.23, 0, 0, 0, 0, '#745e45', 0.05), materials.drift));
     benchG.add(new THREE.Mesh(box(0.06, 0.42, 0.06, lx, 0.65, -0.21, -0.14, 0, 0, '#745e45', 0.05), materials.drift));
   }
   group.add(benchG);
 
-  // Wooden boarding gangplank (跳板) from sandy shore directly onto the starboard bow boarding notch
-  const gpCount = 10;
-  for (let i = 0; i < gpCount; i++) {
-    const t = i / (gpCount - 1);
-    const gx = lerp(15.48, C.raft.maxX - 0.02, t);
-    const gy = lerp(0.96, C.raft.deckY + 0.02, t);
-    const gz = lerp(9.38, 9.48, t);
-    const tread = box(0.24, 0.044, 0.76, gx, gy, gz, 0, -0.06, 0, i % 2 === 0 ? '#877156' : '#7a664d', 0.07);
-    bag.add('drift', tread);
+  // BIG Sturdy Wooden Boarding Pier / Dock (登船大平台: 2.70 m × 2.30 m) right beside the arched boat!
+  const P = C.pier;
+  plankDeck(bag, { minX: P.minX, maxX: P.maxX, minZ: P.minZ, maxZ: P.maxZ, y: P.y, seed: 8450, axis: 'z' });
+  // 6 heavy grounded timber dock pilings driven deep into the seabed (y = -2.4 -> pier y + 0.52 as dock bollards!)
+  for (const [px, pz, topH, sd] of [
+    [P.minX + 0.12, P.minZ + 0.12, P.y + 0.52, 8451],
+    [P.minX + 0.12, P.maxZ - 0.12, P.y + 0.52, 8452],
+    [(P.minX + P.maxX) * 0.5, P.minZ + 0.12, P.y - 0.08, 8453],
+    [(P.minX + P.maxX) * 0.5, P.maxZ - 0.12, P.y - 0.08, 8454],
+    [P.maxX - 0.12, P.minZ + 0.12, P.y - 0.08, 8455],
+    [P.maxX - 0.12, P.maxZ - 0.12, P.y - 0.08, 8456],
+  ]) {
+    supportPole(bag, px, pz, -2.4, topH, 0.078, sd);
   }
-  for (const off of [-0.28, 0.28]) {
-    bagStrut(
-      bag,
-      'drift',
-      new THREE.Vector3(15.56, 0.92, 9.38 + off),
-      new THREE.Vector3(C.raft.maxX - 0.04, C.raft.deckY - 0.02, 9.48 + off),
-      0.046,
-      '#79644b',
-      5,
-      0.06
-    );
+  // Low protective wooden pier railings along north & south edges (leaving west boat-boarding face & east steps wide open!)
+  lowWoodRail(bag, P.minX + 0.12, P.minZ + 0.06, P.maxX - 0.06, P.minZ + 0.06, P.y, 8457, 0.68);
+  lowWoodRail(bag, P.minX + 0.12, P.maxZ - 0.06, P.maxX - 0.06, P.maxZ - 0.06, P.y, 8458, 0.68);
+  // Wide 4-step wooden pier stairs rising gently from the dock (y = 0.92) onto the dry fine-sand beach (y = 1.24)
+  for (let i = 0; i < 4; i++) {
+    const t = (i + 0.5) / 4;
+    const sx = lerp(P.maxX, P.stepsMaxX, t);
+    const sy = lerp(P.y + 0.02, FY, t);
+    bag.add('drift', box(0.26, 0.06, 1.88, sx, sy, (P.minZ + P.maxZ) * 0.5, 0, 0, 0, i % 2 ? '#8d7556' : '#7d674d', 0.06));
+  }
+  // Coiled dock rope on the north-west boarding bollard + warm pier guide lantern
+  for (let k = 0; k < 3; k++) {
+    const dCoil = new THREE.TorusGeometry(0.11 + k * 0.022, 0.014, 4, 12);
+    attachColor(dCoil, '#8f774c', 0.05);
+    dCoil.rotateX(Math.PI / 2);
+    dCoil.translate(P.minX + 0.12, P.y + 0.28 + k * 0.032, P.minZ + 0.12);
+    bag.add('rope', dCoil);
   }
 
-  // Shore driftwood lantern post on the fine sand beside the bench & mooring rock
+  // Shore driftwood lantern post on the wide fine sand beside the bench (clear of all stairs & rocks!)
   bagStrut(bag, 'drift', new THREE.Vector3(C.shoreLamp.x, FY - 0.15, C.shoreLamp.z), new THREE.Vector3(C.shoreLamp.x, C.shoreLamp.y + 0.35, C.shoreLamp.z), 0.055, '#806a4f', 6, 0.06);
   bagStrut(bag, 'drift', new THREE.Vector3(C.shoreLamp.x, C.shoreLamp.y + 0.24, C.shoreLamp.z), new THREE.Vector3(C.shoreLamp.x - 0.34, C.shoreLamp.y + 0.22, C.shoreLamp.z + 0.14), 0.032, '#8b7355', 5, 0.05);
   const shoreLanternMesh = buildHandLantern(materials, rng, 'refuge-shore-lantern');
   shoreLanternMesh.scale.setScalar(1.32);
   shoreLanternMesh.position.set(C.shoreLamp.x - 0.30, C.shoreLamp.y - 0.18, C.shoreLamp.z + 0.12);
   group.add(shoreLanternMesh);
-  const shoreLight = new THREE.PointLight('#ffb76e', 8.8, 14.0, 1.65);
+  const shoreLight = new THREE.PointLight('#ffb76e', 9.2, 16.0, 1.6);
   shoreLight.position.set(C.shoreLamp.x - 0.30, C.shoreLamp.y + 0.02, C.shoreLamp.z + 0.12);
   group.add(shoreLight);
 
   // Mid-stair wayfinding brass lantern
   const stairMidLantern = buildHandLantern(materials, rng, 'refuge-stair-mid-lantern');
   stairMidLantern.scale.setScalar(1.12);
-  stairMidLantern.position.set(S.midMinX + 0.16, S.midY + 0.90, S.midMaxZ - 0.14);
+  stairMidLantern.position.set(S.midMinX + 0.18, S.midY + 0.84, S.midMaxZ - 0.16);
   group.add(stairMidLantern);
-  const stairMidLight = new THREE.PointLight('#ffb266', 4.8, 8.6, 1.85);
-  stairMidLight.position.set(S.midMinX + 0.16, S.midY + 1.04, S.midMaxZ - 0.14);
+  const stairMidLight = new THREE.PointLight('#ffb266', 5.2, 9.6, 1.8);
+  stairMidLight.position.set(S.midMinX + 0.18, S.midY + 0.98, S.midMaxZ - 0.16);
   group.add(stairMidLight);
 
-  // 4) Prominent Mooring Boulder (系缆礁石) with multi-loop rope & sagging hawser to the raft
+  // 4) Deeply Rooted Mooring Boulder (系缆礁石) with multi-loop rope & hawser to the boat's bow cleat
   const mr = C.mooringRock;
-  bag.add('rock', stoneBlob({ detail: 3, sx: 0.72, sy: 0.68, sz: 0.66, seed: 8511, jag: 1.65, x: mr.x, y: mr.y, z: mr.z, ry: 0.6, color: '#393f3e', moss: 0.35, wet: 0.85 }));
+  bag.add('rock', stoneBlob({ detail: 3, sx: 0.82, sy: 2.20, sz: 0.78, seed: 8511, jag: 1.55, x: mr.x, y: mr.y - 1.55, z: mr.z, ry: 0.6, color: '#393f3e', moss: 0.35, wet: 0.85 }));
   for (let k = 0; k < 4; k++) {
     const loop = new THREE.TorusGeometry(0.56 - k * 0.03, 0.022, 5, 16);
     attachColor(loop, '#8e754a', 0.05);
     loop.rotateX(Math.PI / 2 + (k - 1.5) * 0.06);
-    loop.translate(mr.x, mr.y + 0.12 + k * 0.045, mr.z);
+    loop.translate(mr.x, mr.y + 0.06 + k * 0.045, mr.z);
     bag.add('rope', loop);
   }
   const hawser = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(mr.x - 0.42, mr.y + 0.24, mr.z - 0.06),
-    new THREE.Vector3(14.12, 0.82, 9.04),
+    new THREE.Vector3(mr.x - 0.42, mr.y + 0.20, mr.z + 0.24),
+    new THREE.Vector3(13.85, 0.96, 8.75),
     new THREE.Vector3(C.raft.maxX - 0.18, C.raft.baseY + 0.98, C.raft.minZ + 0.32),
   ]);
   const hawserGeo = new THREE.TubeGeometry(hawser, 16, 0.024, 6, false);
   attachColor(hawserGeo, '#8f774c', 0.05);
   bag.add('rope', hawserGeo);
 
-  // 5) Dark half-submerged volcanic reefs ("暗礁") framing the cove & seaward channel
-  const reefRocks = [
-    // [x, y, z, sx, sy, sz, seed]
-    [8.65, 0.20, 11.85, 0.96, 0.58, 0.82, 8601],
-    [9.45, -0.02, 13.45, 0.76, 0.38, 0.68, 8602],
-    [13.85, 0.16, 14.45, 1.08, 0.54, 0.84, 8603],
-    [14.55, -0.06, 13.65, 0.70, 0.34, 0.60, 8604],
-    [16.25, 0.26, 13.15, 1.15, 0.64, 0.92, 8605],
-    [9.05, 0.24, 8.65, 0.88, 0.56, 0.74, 8606],
-    [11.15, 0.06, 7.25, 0.80, 0.40, 0.64, 8607],
-    [7.85, 0.34, 10.65, 1.22, 0.70, 0.96, 8608],
-    [11.95, 0.10, 15.65, 1.02, 0.46, 0.86, 8609],
-    [17.85, 0.38, 12.05, 1.12, 0.72, 0.88, 8610],
-    [10.05, -0.02, 14.55, 0.84, 0.36, 0.76, 8611],
-    [15.45, 0.04, 11.75, 0.66, 0.34, 0.60, 8612],
-    [7.35, 0.20, 12.85, 0.98, 0.50, 0.84, 8613],
-    // Back sheltering rock shoulders on the dry fine-sand cove behind the shore bench
-    [17.85, FY + 0.52, 6.25, 1.35, 1.25, 0.95, 8614],
-    [19.25, FY + 0.68, 7.25, 1.28, 1.42, 1.15, 8615],
+  // 5) Deeply Rooted Dark Volcanic Sea-Stacks / Reefs ("暗礁") — EVERY rock plunges deep down to y < -3.0 m (ZERO floating rocks!)
+  // Format: [x, peakY, z, sx, sz, seed]
+  const reefStacks = [
+    [8.25, 0.72, 12.15, 1.05, 0.92, 8601],
+    [9.15, 0.38, 14.25, 0.88, 0.78, 8602],
+    [13.45, 0.64, 15.65, 1.15, 0.95, 8603],
+    [14.75, 0.44, 16.45, 0.92, 0.82, 8604],
+    [17.45, 0.68, 16.85, 1.25, 1.02, 8605],
+    [7.25, 0.88, 10.45, 1.28, 1.06, 8608],
+    [11.45, 0.56, 16.85, 1.12, 0.92, 8609],
+    [20.25, 0.82, 16.15, 1.32, 1.08, 8610],
+    [9.65, 0.36, 15.85, 0.94, 0.84, 8611],
+    [6.85, 0.68, 13.45, 1.08, 0.92, 8613],
+    // Grounded back sheltering cliff-foot boulders along the far north-east edge of the spacious fine-sand cove
+    [20.85, FY + 1.35, 6.45, 1.48, 1.18, 8614],
+    [22.45, FY + 1.55, 8.65, 1.42, 1.28, 8615],
   ];
-  for (const [rx, ry, rz, sx, sy, sz, seed] of reefRocks) {
+  for (const [rx, peakY, rz, sx, sz, seed] of reefStacks) {
+    const sy = Math.max(2.35, (peakY + 3.2) * 0.55);
+    const centerY = peakY - sy * 0.82;
     bag.add('rock', stoneBlob({
       detail: 3,
       sx,
       sy,
       sz,
       seed,
-      jag: 1.85,
+      jag: 1.55,
       x: rx,
-      y: ry,
+      y: centerY,
       z: rz,
       ry: seed * 0.37,
-      color: ry < 0.8 ? '#272f31' : '#454842',
-      moss: ry < 0.8 ? 0.12 : 0.38,
-      wet: ry < 0.8 ? 0.95 : 0.65,
+      color: peakY < 1.2 ? '#272f31' : '#454842',
+      moss: peakY < 1.2 ? 0.12 : 0.38,
+      wet: peakY < 1.2 ? 0.95 : 0.65,
     }));
   }
 
@@ -5514,18 +5514,17 @@ function buildSouthShelf(bag) {
   geo.computeVertexNormals();
   bag.add('rock', geo);
 
-  // Rock pillars that carry the new lobe, kept below the walking surface.
-  const pillars = [
-    [17.0, 4.1, 7.4, 1.5, 2.3, 1.35, 71.2],
-    [19.5, 4.0, 8.5, 1.8, 2.4, 1.5, 72.9],
-    [21.8, 3.9, 6.9, 1.25, 2.2, 1.1, 74.1],
-    [16.2, 3.7, 8.9, 1.05, 2.0, 0.95, 75.5],
-  ];
-  for (let i = 0; i < pillars.length; i++) {
-    const [x, y, z, sx, sy, sz, seed] = pillars[i];
-    bag.add('rock', stoneBlob({ detail: 3, sx, sy, sz, seed, jag: 2.2, x, y, z, ry: rng() * TAU, color: '#494a43', moss: 0.2, wet: 0.45 }));
+  // Deeply rooted back-east cliff buttress + heavy driftwood timber stilts carrying the overhanging south shelf
+  // (keeps the wide fine-sand cove & coastal stairs underneath 100% open and free of rock clipping!).
+  bag.add('rock', stoneBlob({ detail: 3, sx: 1.45, sy: 3.8, sz: 1.35, seed: 74.1, jag: 1.9, x: 21.8, y: 2.6, z: 6.9, ry: rng() * TAU, color: '#494a43', moss: 0.2, wet: 0.45 }));
+  for (const [sx, sz, sd] of [
+    [16.8, 7.4, 761],
+    [19.9, 7.6, 762],
+    [17.8, 10.2, 763],
+    [20.6, 9.8, 764],
+  ]) {
+    supportPole(bag, sx, sz, 0.4, LEDGE_Y - 1.35, 0.088, sd);
   }
-  bag.add('rock', stoneBlob({ detail: 3, sx: 2.3, sy: 2.5, sz: 1.7, seed: 77.3, jag: 2.1, x: 18.6, y: 2.9, z: 8.2, ry: 1.2, color: '#45463e', moss: 0.15, wet: 0.55 }));
 
   // Loose stones and a few clumps of moss on the new terrace.
   for (let i = 0; i < 8; i++) {
@@ -5785,29 +5784,7 @@ function supportPole(bag, x, z, fromY, toY, radius, seed) {
     ring.translate(p.x, p.y, p.z);
     bag.add('bamboo', ring);
   }
-  // Knots and cut branch stubs.
-  for (let i = 0; i < 2; i++) {
-    const t = 0.3 + i * 0.38;
-    const kx = lerp(foot.x, top.x, t);
-    const ky = lerp(foot.y, top.y, t);
-    const kz = lerp(foot.z, top.z, t);
-    const knot = new THREE.IcosahedronGeometry(r * (1.5 + rng() * 0.5), 0);
-    knot.translate(kx + (rng() - 0.5) * 0.06, ky, kz + (rng() - 0.5) * 0.06);
-    bag.add('drift', knot);
-    if (i === 1) {
-      bagStrut(
-        bag,
-        'drift',
-        new THREE.Vector3(kx, ky, kz),
-        new THREE.Vector3(kx + (rng() - 0.5) * 0.34, ky + 0.16, kz + (rng() - 0.5) * 0.34),
-        r * 0.4,
-        '#8c7756',
-        4,
-        0.05
-      );
-    }
-  }
-  // Rope wraps at the head and the middle.
+  // Rope wraps at the head and the middle (clean timber stilts — no mid-air floating crystal rocks!).
   for (const [py, n] of [[toY - 0.06, 3], [lerp(fromY, toY, 0.52), 2]]) {
     for (let i = 0; i < n; i++) {
       const tor = new THREE.TorusGeometry(r * 1.55, 0.013, 3, 9);
@@ -5817,8 +5794,10 @@ function supportPole(bag, x, z, fromY, toY, radius, seed) {
       bag.add('rope', tor);
     }
   }
-  // A cracked stone shim under the foot.
-  bag.add('rock', stoneBlob({ detail: 1, sx: r * 2.6, sy: r * 1.7, sz: r * 2.6, seed: seed + 7.7, jag: 1.8, x: foot.x, y: fromY + 0.05, z: foot.z, ry: rng() * TAU, color: '#5b5c52', moss: 0.3 }));
+  // Only wedge a grounded foot stone shim when the pole rests on dry solid rock/terrace (never underwater or mid-air!).
+  if (fromY > 1.5) {
+    bag.add('rock', stoneBlob({ detail: 1, sx: r * 2.4, sy: r * 1.4, sz: r * 2.4, seed: seed + 7.7, jag: 1.6, x: foot.x, y: fromY + 0.04, z: foot.z, ry: rng() * TAU, color: '#5b5c52', moss: 0.3 }));
+  }
   return top;
 }
 
@@ -5902,9 +5881,14 @@ function stairRun(bag, { axis, x0, x1, z0, z1, yLow, yHigh, steps, seed }) {
 function buildTerraces(bag) {
   const rng = rngFor(0x7d31);
 
-  // ---- lower south deck rails + widened shelter-to-stairs boardwalk ----
+  // ---- wide safe west coastal boardwalk + sturdy low wooden railings linking bridge, shelter & cove stairs ----
+  plankDeck(bag, { minX: 14.18, maxX: 16.65, minZ: 3.55, maxZ: 7.55, y: LEDGE_Y + 0.04, seed: 1214, axis: 'x' });
   plankDeck(bag, { minX: 15.35, maxX: 18.85, minZ: 5.45, maxZ: 7.72, y: LEDGE_Y + 0.04, seed: 1215, axis: 'x' });
-  ropeRail(bag, 15.35, 9.0, 21.3, 9.0, LEDGE_Y, 0.95, 1201, 6);
+  supportPole(bag, 14.30, 3.80, -2.2, LEDGE_Y - 0.14, 0.072, 1216);
+  supportPole(bag, 14.30, 5.55, -2.2, LEDGE_Y - 0.14, 0.072, 1217);
+  lowWoodRail(bag, 14.22, 3.68, 14.22, 6.45, LEDGE_Y + 0.04, 1218, 0.78);
+  lowWoodRail(bag, 14.22, 3.68, 15.10, 3.68, LEDGE_Y + 0.04, 1219, 0.78);
+  ropeRail(bag, 15.55, 9.0, 21.3, 9.0, LEDGE_Y, 0.95, 1201, 6);
   ropeRail(bag, 21.3, 7.5, 21.3, 9.0, LEDGE_Y, 0.95, 1202, 2);
 
   // ---- widened stairs L0 -> L1 (1.35 m comfortable width right outside banana-leaf shelter) ----
@@ -7259,17 +7243,18 @@ export function createRefuge(sharedMaterials = {}, textureBundleIn = null) {
       g.rotation.x = Math.cos(t * 0.55 + p * 1.2) * 0.014 * windAmt;
     }
 
-    // Hand-lashed high-freeboard boat genuinely floats & rises smoothly with live tide/swell waterY!
+    // Hand-lashed high-freeboard boat genuinely floats & rises with silky-smooth heavy-timber inertia!
     const safeWaterY = Number.isFinite(waterY) ? waterY : 0;
-    const microBob = Math.sin(t * 0.62) * 0.022 + Math.sin(t * 1.08 + 1.1) * 0.010;
-    const targetRaftY = Math.max(raftBaseY - 0.18, raftBaseY + safeWaterY + microBob);
-    const heaveAlpha = Math.min(1, Math.max(0.05, dt * 4.8));
+    const microBob = Math.sin(t * 0.56) * 0.016 + Math.sin(t * 0.98 + 1.1) * 0.007;
+    const targetRaftY = Math.max(raftBaseY - 0.12, raftBaseY + safeWaterY + microBob);
+    const heaveAlpha = 1 - Math.exp(-2.2 * Math.max(0.001, dt));
+    const tiltAlpha = 1 - Math.exp(-1.9 * Math.max(0.001, dt));
     raftHeaveY += (targetRaftY - raftHeaveY) * heaveAlpha;
     raft.group.position.y = raftHeaveY;
-    const targetRoll = clamp(-waterSlopeX * 0.32 + Math.sin(t * 0.54) * 0.008 + windAmt * 0.003, -0.026, 0.026);
-    const targetPitch = clamp(waterSlopeZ * 0.32 + Math.sin(t * 0.72 + 0.7) * 0.007, -0.022, 0.022);
-    raftRoll += (targetRoll - raftRoll) * heaveAlpha;
-    raftPitch += (targetPitch - raftPitch) * heaveAlpha;
+    const targetRoll = clamp(-waterSlopeX * 0.28 + Math.sin(t * 0.48) * 0.007 + windAmt * 0.002, -0.022, 0.022);
+    const targetPitch = clamp(waterSlopeZ * 0.28 + Math.sin(t * 0.64 + 0.7) * 0.006, -0.018, 0.018);
+    raftRoll += (targetRoll - raftRoll) * tiltAlpha;
+    raftPitch += (targetPitch - raftPitch) * tiltAlpha;
     raft.group.rotation.z = raftRoll;
     raft.group.rotation.x = raftPitch;
     if (raft.lanternPivot) {

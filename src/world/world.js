@@ -509,11 +509,13 @@ export class World {
     if (ocean?.sampleHeight) {
       const rx = REFUGE_RAFT_COVE.raft.x;
       const rz = REFUGE_RAFT_COVE.raft.z;
-      waterY = ocean.sampleHeight(rx, rz);
+      const hC = ocean.sampleHeight(rx, rz);
       const hPx = ocean.sampleHeight(rx + 1.4, rz);
       const hMx = ocean.sampleHeight(rx - 1.4, rz);
       const hPz = ocean.sampleHeight(rx, rz + 1.8);
       const hMz = ocean.sampleHeight(rx, rz - 1.8);
+      // 5-point hull-averaged water elevation filters tiny ripples so the 4.5m boat floats smoothly!
+      waterY = (hC * 2 + hPx + hMx + hPz + hMz) / 6;
       waterSlopeX = (hPx - hMx) / 2.8;
       waterSlopeZ = (hPz - hMz) / 3.6;
     }
