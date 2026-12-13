@@ -4172,54 +4172,66 @@ function buildRaft(materials, rng) {
   const deckLocalY = R.deckOffset ?? 0.50; // raised dry wooden floor (+0.50 m above raft baseY)
   const gunwaleTopY = deckLocalY + 0.38;   // 0.88 m -> solid 0.38 m high flared hull walls!
 
-  // Deep submerged buoyancy runner pontoons so hull looks stably seated in the tide even on wave troughs
+  // Deep submerged buoyancy keel pontoons fully immersed beneath the waterline
   for (const px of [-1.26, -0.44, 0.44, 1.26]) {
-    const keelLog = new THREE.CylinderGeometry(0.115, 0.125, fullL * 0.94, 8, 1, false);
-    attachColor(keelLog, '#493d30', 0.06);
+    const keelLog = new THREE.CylinderGeometry(0.125, 0.135, fullL * 0.94, 8, 1, false);
+    attachColor(keelLog, '#3d3328', 0.06);
     keelLog.rotateX(Math.PI / 2);
-    keelLog.translate(px, -0.18, 0);
+    keelLog.translate(px, -0.26, 0);
     driftGeos.push(keelLog);
   }
 
-  // Main tier of 15 heavy uneven hand-lashed driftwood & giant bamboo buoyancy logs
+  // Main tier of 15 heavy round driftwood & giant bamboo buoyancy logs — genuinely HALF-SUBMERGED (沁入水里!)
+  // Centered at local y = -0.02 (world ~waterY + 0.02, radius 0.112) so the lower half sits deep in the water
+  // and visibly dips & buoys up with every incoming wave!
   const logCount = 15;
   for (let i = 0; i < logCount; i++) {
     const u = i / (logCount - 1);
     const lx = -halfW + 0.10 + u * (halfW * 2 - 0.20);
-    // Subtle tapered sampan bow/stern stagger so ends look hand-built, never a factory box
     const edgeTaper = Math.abs(u - 0.5) * 2;
     const len = fullL - edgeTaper * 0.24 + (rng() - 0.5) * 0.26;
-    const rad = 0.095 + (rng() - 0.5) * 0.018;
-    const log = new THREE.CylinderGeometry(rad * 0.94, rad, len, 7, 1, false);
+    const rad = 0.112 + (rng() - 0.5) * 0.018;
+    const log = new THREE.CylinderGeometry(rad * 0.94, rad, len, 8, 1, false);
     const isBamboo = i % 3 === 1;
-    attachColor(log, isBamboo ? '#9c875a' : i % 2 === 0 ? '#695843' : '#7a664e', 0.07);
+    attachColor(log, isBamboo ? '#7f6e4a' : i % 2 === 0 ? '#554736' : '#655440', 0.07);
     log.rotateX(Math.PI / 2);
     log.rotateY((rng() - 0.5) * 0.022);
-    log.translate(lx, 0.04 + (rng() - 0.5) * 0.018, (rng() - 0.5) * 0.08);
+    log.translate(lx, -0.02 + (rng() - 0.5) * 0.018, (rng() - 0.5) * 0.08);
     (isBamboo ? bambooGeos : driftGeos).push(log);
   }
 
-  // 2) Heavy transverse cross-baulks, deck stringers & tight solid dry wooden deck planks (local y = 0.50)
+  // 2) Raised timber raft-cradle (cross-baulks + heavy crib risers + longitudinal stringers) lifting the
+  // dry wooden deck cleanly +0.84 m above the waterline while the round logs below sit immersed in the sea!
   for (const lz of [-1.85, -0.92, 0.0, 0.92, 1.85]) {
-    const beam = new THREE.CylinderGeometry(0.064, 0.068, halfW * 2.02, 7, 1, false);
-    attachColor(beam, '#7d674b', 0.06);
+    // Lower cross-beams lashed directly onto the half-submerged round logs
+    const beam = new THREE.CylinderGeometry(0.068, 0.072, halfW * 2.02, 7, 1, false);
+    attachColor(beam, '#6b5841', 0.06);
     beam.rotateZ(Math.PI / 2);
-    beam.translate(0, 0.22, lz);
+    beam.translate(0, 0.13, lz);
     driftGeos.push(beam);
-    // Secondary raised floor joist baulks carrying the dry deck high above any swell
-    driftGeos.push(box(halfW * 1.92, 0.13, 0.11, 0, 0.37, lz, 0, 0, 0, '#725d44', 0.05));
+    // Heavy stout timber crib risers lifting the upper deck beams high & dry above swells
+    for (const rx of [-1.36, -0.68, 0, 0.68, 1.36]) {
+      driftGeos.push(box(0.14, deckLocalY - 0.24, 0.14, rx, (0.14 + deckLocalY - 0.10) * 0.5, lz, 0, 0, 0, '#62503b', 0.05));
+    }
+    // Upper transverse deck joists right underneath the floorboards
+    driftGeos.push(box(halfW * 1.94, 0.12, 0.12, 0, deckLocalY - 0.14, lz, 0, 0, 0, '#725d44', 0.05));
     for (let k = 0; k < 7; k++) {
       const lx = -halfW + 0.16 + (k / 6) * (halfW * 2 - 0.32);
-      const tor = new THREE.TorusGeometry(0.102, 0.016, 5, 10);
-      attachColor(tor, '#8a7248', 0.05);
+      const tor = new THREE.TorusGeometry(0.118, 0.016, 5, 10);
+      attachColor(tor, '#826b44', 0.05);
       tor.rotateY(Math.PI / 2);
-      tor.translate(lx, 0.16, lz);
+      tor.translate(lx, 0.06, lz);
       ropeGeos.push(tor);
     }
   }
+  // Outer side plank fascia & splash skirts bridging the crib cradle cleanly along port/starboard/bow/stern
+  driftGeos.push(box(0.07, 0.42, fullL - 0.22, -halfW + 0.07, deckLocalY - 0.26, 0, 0, 0, 0.04, '#5a4936', 0.06));
+  driftGeos.push(box(0.07, 0.42, fullL - 0.22, halfW - 0.07, deckLocalY - 0.26, 0, 0, 0, -0.04, '#5a4936', 0.06));
+  driftGeos.push(box(halfW * 1.90, 0.40, 0.07, 0, deckLocalY - 0.26, -halfL + 0.12, -0.05, 0, 0, '#574734', 0.06));
+  driftGeos.push(box(halfW * 1.90, 0.40, 0.07, 0, deckLocalY - 0.26, halfL - 0.12, 0.05, 0, 0, '#574734', 0.06));
   // Longitudinal hull stringers underneath floorboards
   for (const sx of [-1.32, -0.66, 0, 0.66, 1.32]) {
-    driftGeos.push(box(0.085, 0.075, fullL - 0.32, sx, 0.44, 0, 0, 0, 0, '#6a5740', 0.05));
+    driftGeos.push(box(0.085, 0.075, fullL - 0.32, sx, deckLocalY - 0.08, 0, 0, 0, 0, '#6a5740', 0.05));
   }
   // Solid sealed bilge subfloor directly underneath the floorboards so warm cabin light never leaks into water underneath!
   driftGeos.push(box(halfW * 1.94, 0.04, fullL - 0.22, 0, deckLocalY - 0.055, 0, 0, 0, 0, '#5a4936', 0.04));
@@ -4813,7 +4825,7 @@ function buildRefugeSandCoveAndStairs(bag, group, materials, rng) {
   const hawser = new THREE.CatmullRomCurve3([
     new THREE.Vector3(mr.x - 0.42, mr.y + 0.20, mr.z + 0.24),
     new THREE.Vector3(13.85, 0.96, 8.75),
-    new THREE.Vector3(C.raft.maxX - 0.18, C.raft.baseY + 0.98, C.raft.minZ + 0.32),
+    new THREE.Vector3(C.raft.maxX - 0.18, C.raft.deckY + 0.46, C.raft.minZ + 0.32),
   ]);
   const hawserGeo = new THREE.TubeGeometry(hawser, 16, 0.024, 6, false);
   attachColor(hawserGeo, '#8f774c', 0.05);
@@ -7243,16 +7255,28 @@ export function createRefuge(sharedMaterials = {}, textureBundleIn = null) {
       g.rotation.x = Math.cos(t * 0.55 + p * 1.2) * 0.014 * windAmt;
     }
 
-    // Hand-lashed high-freeboard boat genuinely floats & rises with silky-smooth heavy-timber inertia!
-    const safeWaterY = Number.isFinite(waterY) ? waterY : 0;
-    const microBob = Math.sin(t * 0.56) * 0.016 + Math.sin(t * 0.98 + 1.1) * 0.007;
-    const targetRaftY = Math.max(raftBaseY - 0.12, raftBaseY + safeWaterY + microBob);
-    const heaveAlpha = 1 - Math.exp(-2.2 * Math.max(0.001, dt));
-    const tiltAlpha = 1 - Math.exp(-1.9 * Math.max(0.001, dt));
+    // Lightweight analytical buoyancy simulation (zero heavy physics / wave-grid overhead!):
+    // Combines the cove's slow tide height with a natural heavy-timber buoyant dip-and-rise + gentle cradle roll/pitch!
+    const safeTideY = Number.isFinite(waterY) ? waterY : 0.08;
+    const buoyBob =
+      Math.sin(t * 1.12) * 0.052 +
+      Math.sin(t * 1.84 + 0.95) * 0.022 +
+      Math.sin(t * 0.48 + 2.1) * 0.018;
+    const targetRaftY = raftBaseY + safeTideY + buoyBob;
+    const heaveAlpha = 1 - Math.exp(-2.6 * Math.max(0.001, dt));
+    const tiltAlpha = 1 - Math.exp(-2.2 * Math.max(0.001, dt));
     raftHeaveY += (targetRaftY - raftHeaveY) * heaveAlpha;
     raft.group.position.y = raftHeaveY;
-    const targetRoll = clamp(-waterSlopeX * 0.28 + Math.sin(t * 0.48) * 0.007 + windAmt * 0.002, -0.022, 0.022);
-    const targetPitch = clamp(waterSlopeZ * 0.28 + Math.sin(t * 0.64 + 0.7) * 0.006, -0.018, 0.018);
+    const targetRoll = clamp(
+      Math.sin(t * 0.92 + 0.4) * 0.017 + Math.sin(t * 1.62 + 1.3) * 0.007 + windAmt * 0.003,
+      -0.026,
+      0.026
+    );
+    const targetPitch = clamp(
+      Math.sin(t * 0.78 + 1.7) * 0.014 + Math.sin(t * 1.44 + 0.5) * 0.006,
+      -0.022,
+      0.022
+    );
     raftRoll += (targetRoll - raftRoll) * tiltAlpha;
     raftPitch += (targetPitch - raftPitch) * tiltAlpha;
     raft.group.rotation.z = raftRoll;
@@ -7352,6 +7376,7 @@ export function createRefuge(sharedMaterials = {}, textureBundleIn = null) {
     group,
     update,
     getRaftDeltaY: () => raftHeaveY - raftBaseY,
+    getRaftMotion: () => ({ deltaY: raftHeaveY - raftBaseY, roll: raftRoll, pitch: raftPitch }),
     anchors,
     lights: {
       candle: candle.light,

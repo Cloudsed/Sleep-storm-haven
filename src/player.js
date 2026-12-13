@@ -276,6 +276,12 @@ export class Player {
     this.raftLift = Number.isFinite(dy) ? dy : 0;
   }
 
+  setRaftMotion({ lift = 0, roll = 0, pitch = 0 } = {}) {
+    this.raftLift = Number.isFinite(lift) ? lift : 0;
+    this.raftRoll = Number.isFinite(roll) ? roll : 0;
+    this.raftPitch = Number.isFinite(pitch) ? pitch : 0;
+  }
+
   #collides(x, z) {
     const r = this.radius;
     const feet = this.groundY + Math.max(0, this.jumpOffset);
@@ -428,7 +434,11 @@ export class Player {
     const shakePitch = (valueNoise2(t + 16, 3.3) - 0.5) * 0.014 * shake;
 
     const windSway = storm * (this.seated ? 0.0018 : 0.0011);
-    const roll = Math.sin(time * 0.71 + 1.3) * windSway + shakeRoll + this.bridgeRoll * this.bridgeAmount;
+    const roll =
+      Math.sin(time * 0.71 + 1.3) * windSway +
+      shakeRoll +
+      this.bridgeRoll * this.bridgeAmount +
+      (this.raftRoll || 0);
     const idleX = Math.sin(time * 0.53) * 0.006 + sway;
     const idleY = breathe + bob;
 
@@ -438,7 +448,7 @@ export class Player {
       this.position.z + shakeZ
     );
     this.camera.rotation.set(
-      this.pitch + shakePitch + Math.sin(time * 0.63) * 0.0007,
+      this.pitch + shakePitch + Math.sin(time * 0.63) * 0.0007 + (this.raftPitch || 0),
       this.yaw,
       roll,
       'YXZ'

@@ -557,9 +557,9 @@ function frame(now) {
     ocean,
   });
 
-  // Sync the curved boat canopy's rain shield & viewer eye height smoothly with live tidal buoyancy!
-  const raftDeltaY = world.getRaftDeltaY?.() || 0;
-  rain.setRaftHeightOffset?.(raftDeltaY);
+  // Sync the curved boat canopy's rain shield & viewer eye/cradle sway smoothly with lightweight buoyancy!
+  const raftMotion = world.getRaftMotion?.() || { deltaY: world.getRaftDeltaY?.() || 0, roll: 0, pitch: 0 };
+  rain.setRaftHeightOffset?.(raftMotion.deltaY);
   const ridingRaft =
     (player.seated && (currentSitSpot?.id === 'raftSeaSeat' || currentSitSpot?.id === 'raftCabinSeat')) ||
     (!player.seated &&
@@ -568,7 +568,19 @@ function frame(now) {
       player.position.x <= REFUGE_RAFT_COVE.raft.maxX &&
       player.position.z >= REFUGE_RAFT_COVE.raft.minZ &&
       player.position.z <= REFUGE_RAFT_COVE.raft.maxZ);
-  player.setRaftLift?.(ridingRaft ? raftDeltaY : 0);
+  if (ridingRaft) {
+    // Include subtle deck heave at the player's local offset from the boat pivot + soothing cradle roll/pitch!
+    const lx = player.position.x - REFUGE_RAFT_COVE.raft.x;
+    const lz = player.position.z - REFUGE_RAFT_COVE.raft.z;
+    const localHeave = raftMotion.deltaY + lz * raftMotion.pitch - lx * raftMotion.roll;
+    player.setRaftMotion?.({
+      lift: localHeave,
+      roll: raftMotion.roll * 0.72,
+      pitch: raftMotion.pitch * 0.62,
+    });
+  } else {
+    player.setRaftMotion?.({ lift: 0, roll: 0, pitch: 0 });
+  }
 
   rain.update(dt, { camera, wind, rain: rainAmount, flash });
   rain.setPointScale(rainPointScale());

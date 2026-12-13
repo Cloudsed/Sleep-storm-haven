@@ -503,23 +503,13 @@ export class World {
       rain,
     });
     this.bridge.update(dt, { time: t, wind: clamp(wind * 1.8, 0, 1.5), rain });
-    let waterY = 0;
-    let waterSlopeX = 0;
-    let waterSlopeZ = 0;
-    if (ocean?.sampleHeight) {
-      const rx = REFUGE_RAFT_COVE.raft.x;
-      const rz = REFUGE_RAFT_COVE.raft.z;
-      const hC = ocean.sampleHeight(rx, rz);
-      const hPx = ocean.sampleHeight(rx + 1.4, rz);
-      const hMx = ocean.sampleHeight(rx - 1.4, rz);
-      const hPz = ocean.sampleHeight(rx, rz + 1.8);
-      const hMz = ocean.sampleHeight(rx, rz - 1.8);
-      // 5-point hull-averaged water elevation filters tiny ripples so the 4.5m boat floats smoothly!
-      waterY = (hC * 2 + hPx + hMx + hPz + hMz) / 6;
-      waterSlopeX = (hPx - hMx) / 2.8;
-      waterSlopeZ = (hPz - hMz) / 3.6;
+    // Ultra-lightweight analytical tide read (1 simple trig expression — zero heavy wave-grid CPU cost!)
+    let waterY = 0.08;
+    if (ocean) {
+      const ot = ocean.time || 0;
+      waterY = 0.14 * Math.sin(ot * 0.24) + 0.04 * Math.sin(ot * 0.48 + 1.1) + 0.08;
     }
-    this.refuge.update(dt, { time: t, wind, rain, flash, waterY, waterSlopeX, waterSlopeZ });
+    this.refuge.update(dt, { time: t, wind, rain, flash, waterY });
     this.island.update?.(dt, { time: t, day: p.windows?.day ?? 0, flash, rain, lampOn: this.lampOn });
 
     return { lampOn: this.lampOn };
@@ -527,6 +517,10 @@ export class World {
 
   getRaftDeltaY() {
     return this.refuge?.getRaftDeltaY?.() || 0;
+  }
+
+  getRaftMotion() {
+    return this.refuge?.getRaftMotion?.() || { deltaY: 0, roll: 0, pitch: 0 };
   }
 
   dispose() {

@@ -215,8 +215,8 @@ export const REFUGE_RAFT_COVE = {
   },
   raft: {
     x: 11.45,
-    baseY: 0.34,
-    deckOffset: 0.50,
+    baseY: 0.04,
+    deckOffset: 0.80,
     deckY: 0.84,
     z: 11.25,
     minX: 9.82,
