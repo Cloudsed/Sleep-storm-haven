@@ -21,7 +21,7 @@
 
 import * as THREE from 'three';
 import { mulberry32, randRange, clamp, damp, TAU } from '../util/math.js';
-import { DECK, HUT, UPPER_DECK, UPPER_DECK_Y, GLASS_CANOPY, TIN_CANOPY, BURLAP_CANOPY, REFUGE_RAFT_COVE, PORCH, CABIN_LIFT, beachHeightAt, refugeSandHeightAt } from './layout.js';
+import { DECK, HUT, UPPER_DECK, UPPER_DECK_Y, GLASS_CANOPY, TIN_CANOPY, BURLAP_CANOPY, REFUGE_RAFT_COVE, PORCH, CABIN_LIFT, HEADLAND, beachHeightAt, refugeSandHeightAt } from './layout.js';
 
 // ---------------------------------------------------------------------------
 // World-space anchors (derived, never hard-coded)
@@ -50,7 +50,7 @@ const REFUGE_CAVE = {
   minX: 20.55,
   maxX: 22.95,
   minZ: 2.7,
-  maxZ: 5.9,
+  maxZ: 5.78,
   floorY: DECK.topY + CABIN_LIFT + 1.6,
   ceilingY: DECK.topY + CABIN_LIFT + 1.6 + 2.2,
 };
@@ -155,6 +155,8 @@ const RAIN_COMMON = /* glsl */ `
   uniform vec3 uFlashColor;
   uniform vec3 uLampPos;
   uniform vec3 uLampPos2;
+  uniform vec3 uLampPos3;
+  uniform vec3 uLampPos4;
   uniform vec3 uLampGain;
   uniform vec4 uCanopy;      // canopy x, canopy apex y, canopy z, radius
   uniform vec4 uRoofBounds;  // roof min x, max x, front eave z, back eave z
@@ -177,6 +179,10 @@ const RAIN_COMMON = /* glsl */ `
   uniform vec4 uRaftY;       // raft canopy ridgeY, eaveY, midX, halfW
   uniform vec4 uRefugeCoveXZ;// dry fine-sand cove underneath overhanging banana-leaf ledge
   uniform float uRefugeCoveY;// underside ceiling of overhanging refuge ledge (~5.45)
+  uniform vec4 uTentXZ;      // Chapter XI storm camp tent minX, maxX, minZ, maxZ
+  uniform vec4 uTentY;       // tent ridgeY, eaveY, centerZ, halfZ
+  uniform vec4 uLighthouseXZ;// Chapter XI modern lighthouse center x, z, innerRadius, unused
+  uniform vec2 uLighthouseY; // lighthouse plinthY, lanternRoofY
   // Coherent gust front. uGustFront = (dirX, dirZ, front distance along dir,
   // front width). uGust is the burst envelope, uGustArrival is the local
   // 0..1 "the front has passed the camera" factor and uGustMist thickens the
@@ -284,13 +290,13 @@ const RAIN_COMMON = /* glsl */ `
     return inside * below;
   }
 
-  // Sealed rock cave inside the boulder. Soft edges only at the mouth and the
-  // ceiling, so the cave reads dry without a hard rectangular cut.
+  // Sealed rock cave inside the boulder. Soft edges inside, crisp cutoff at the
+  // south stone lip (z ≈ 5.85) so torrential rain pours visibly right outside the mouth.
   float caveShield(vec3 p) {
-    float inside = smoothstep(uCaveXZ.x - 0.18, uCaveXZ.x + 0.06, p.x);
-    inside *= 1.0 - smoothstep(uCaveXZ.y - 0.06, uCaveXZ.y + 0.18, p.x);
-    inside *= smoothstep(uCaveXZ.z - 0.18, uCaveXZ.z + 0.06, p.z);
-    inside *= 1.0 - smoothstep(uCaveXZ.w - 0.06, uCaveXZ.w + 0.18, p.z);
+    float inside = smoothstep(uCaveXZ.x - 0.16, uCaveXZ.x + 0.06, p.x);
+    inside *= 1.0 - smoothstep(uCaveXZ.y - 0.06, uCaveXZ.y + 0.16, p.x);
+    inside *= smoothstep(uCaveXZ.z - 0.16, uCaveXZ.z + 0.06, p.z);
+    inside *= 1.0 - smoothstep(uCaveXZ.w - 0.04, uCaveXZ.w + 0.09, p.z);
     float below = smoothstep(-0.12, 0.55, uCaveY.y - p.y);
     return inside * below;
   }
@@ -376,11 +382,33 @@ const RAIN_COMMON = /* glsl */ `
     return inside * below;
   }
 
+  // Chapter XI: Dry expedition rain-fly storm tent & campfire shelter directly below the lighthouse.
+  float tentShield(vec3 p) {
+    float inside = smoothstep(uTentXZ.x - 0.18, uTentXZ.x + 0.10, p.x);
+    inside *= 1.0 - smoothstep(uTentXZ.y - 0.10, uTentXZ.y + 0.16, p.x);
+    inside *= smoothstep(uTentXZ.z - 0.18, uTentXZ.z + 0.10, p.z);
+    inside *= 1.0 - smoothstep(uTentXZ.w - 0.10, uTentXZ.w + 0.18, p.z);
+    float u = clamp(abs(p.z - uTentY.z) / max(0.1, uTentY.w), 0.0, 1.0);
+    float roofY = mix(uTentY.x, uTentY.y, pow(u, 1.45));
+    float below = smoothstep(-0.08, 0.38, roofY - p.y);
+    float aboveFloor = smoothstep(uTentY.y - 2.2, uTentY.y - 1.4, p.y);
+    return inside * below * aboveFloor;
+  }
+
+  // Chapter XI: Dry interior spiral stairwell & panoramic glass lantern room inside the modern lighthouse.
+  float lighthouseShield(vec3 p) {
+    float d = length(p.xz - uLighthouseXZ.xy);
+    float inside = 1.0 - smoothstep(uLighthouseXZ.z - 0.25, uLighthouseXZ.z + 0.18, d);
+    float band = smoothstep(uLighthouseY.x - 0.5, uLighthouseY.x + 0.3, p.y)
+      * (1.0 - smoothstep(uLighthouseY.y - 0.4, uLighthouseY.y + 0.2, p.y));
+    return inside * band;
+  }
+
   float rainShield(vec3 p) {
     return clamp(
       roofShield(p) + canopyShield(p) + shelterShield(p) + caveShield(p) + nookShield(p) +
       glassRoofShield(p) + tinRoofShield(p) + underDeckShield(p) + burlapShield(p) +
-      raftShield(p) + refugeCoveShield(p) + personalShield(p),
+      raftShield(p) + refugeCoveShield(p) + tentShield(p) + lighthouseShield(p) + personalShield(p),
       0.0,
       1.0
     );
@@ -393,15 +421,21 @@ const RAIN_COMMON = /* glsl */ `
   float lampGlow(vec3 p) {
     float d1 = distance(p, uLampPos);
     float d2 = distance(p, uLampPos2);
-    float g = uLampGain.x / (1.0 + d1 * d1 * 0.16) + uLampGain.y / (1.0 + d2 * d2 * 0.12);
-    float above = smoothstep(2.6, -0.4, p.y - max(uLampPos.y, uLampPos2.y));
-    g *= 0.35 + 0.65 * above;
+    float d3 = distance(p, uLampPos3);
+    float d4 = distance(p, uLampPos4);
+    float g =
+      uLampGain.x / (1.0 + d1 * d1 * 0.16) +
+      uLampGain.y / (1.0 + d2 * d2 * 0.12) +
+      2.25 / (1.0 + d3 * d3 * 0.055) +
+      1.45 / (1.0 + d4 * d4 * 0.095);
+    float above = smoothstep(3.0, -0.5, p.y - max(max(uLampPos.y, uLampPos2.y), max(uLampPos3.y, uLampPos4.y)));
+    g *= 0.42 + 0.58 * above;
     vec3 toEye = normalize(uCamPos - p);
     vec3 toLamp = normalize(uLampPos - p);
     float forward = pow(max(dot(toEye, toLamp), 0.0), 3.0);
-    g *= 0.86 + 0.7 * forward;
+    g *= 0.88 + 0.65 * forward;
     g *= 0.94 + 0.06 * sin(uTime * 8.7) + 0.04 * sin(uTime * 19.3 + 0.6);
-    return clamp(g, 0.0, 2.0);
+    return clamp(g, 0.0, 2.2);
   }
 
   // Expand a world-space head/tail pair into a screen-facing ribbon and project
@@ -514,8 +548,8 @@ const RAIN_VERT = /* glsl */ `
     float nearFade = smoothstep(NEAR_IN, NEAR_OUT, depth);
 
     float twinkle = 0.84 + 0.16 * sin(uTime * (2.6 + aSeed.x * 5.2) + aSeed.y * 37.0);
-    float brightness = (0.34 + warm * 1.65) * twinkle * (0.78 + uFlash * 2.5)
-      * (0.90 + 0.18 * min(gustLocal, 1.8)) * (1.0 - 0.12 * uGustMist);
+    float brightness = (0.44 + warm * 1.72) * twinkle * (0.78 + uFlash * 2.5)
+      * (0.90 + 0.18 * min(gustLocal, 1.8)) * (1.0 - 0.10 * uGustMist);
 
     vAlpha = LAYER_ALPHA * density * brightness * (1.0 - shield) * verticalEdge * lateralEdge * radialFade * nearFade;
 
@@ -1018,6 +1052,8 @@ export class StormRain {
       uFlashColor: { value: new THREE.Color('#d7e6ff') },
       uLampPos: { value: TABLE_LAMP.clone() },
       uLampPos2: { value: PORCH_LAMP.clone() },
+      uLampPos3: { value: new THREE.Vector3(22.46, DECK_Y + 2.85, 7.18) },
+      uLampPos4: { value: new THREE.Vector3(18.6, DECK_Y + 3.05, 5.2) },
       uLampGain: { value: new THREE.Vector3(1.35, 1.55, 0) },
       uCanopy: { value: new THREE.Vector4(CANOPY_X, CANOPY_Y, CANOPY_Z, CANOPY_R) },
       uRoofBounds: { value: new THREE.Vector4(HUT.roofMinX, HUT.roofMaxX, HUT.eaveFrontZ, HUT.eaveBackZ) },
@@ -1087,6 +1123,23 @@ export class StormRain {
       uRefugeCoveY: {
         value: 5.55,
       },
+      uTentXZ: {
+        value: new THREE.Vector4(HEADLAND.tent.minX, HEADLAND.tent.maxX, HEADLAND.tent.minZ, HEADLAND.tent.maxZ),
+      },
+      uTentY: {
+        value: new THREE.Vector4(
+          HEADLAND.tent.ridgeY + 0.08,
+          HEADLAND.tent.eaveY,
+          HEADLAND.tent.z,
+          (HEADLAND.tent.maxZ - HEADLAND.tent.minZ) * 0.5
+        ),
+      },
+      uLighthouseXZ: {
+        value: new THREE.Vector4(HEADLAND.lighthouse.x, HEADLAND.lighthouse.z, HEADLAND.lighthouse.catwalkInnerR - 0.05, 0),
+      },
+      uLighthouseY: {
+        value: new THREE.Vector2(HEADLAND.lighthouse.plinthY - 0.3, HEADLAND.lighthouse.galleryY + HEADLAND.lighthouse.lanternHeight + 0.2),
+      },
     };
     // Kept for callers that used to reach into the material uniforms.
     this.uniforms = this.shared;
@@ -1096,20 +1149,20 @@ export class StormRain {
     this.layers = [
       this.#buildStreakLayer({
         name: 'rain-near',
-        count: 2000,
-        box: 6.2,
+        count: 2600,
+        box: 6.4,
         top: 8.0,
         height: 17.0,
         speedMin: 15.0,
         speedMax: 24.0,
-        exposure: 0.029,
-        width: 0.0042,
-        minPx: 1.05,
-        alpha: 0.28,
-        radialIn: 4.2,
-        radialOut: 6.2,
-        nearIn: 1.5,
-        nearOut: 3.0,
+        exposure: 0.031,
+        width: 0.0044,
+        minPx: 1.12,
+        alpha: 0.34,
+        radialIn: 4.4,
+        radialOut: 6.4,
+        nearIn: 1.35,
+        nearOut: 2.8,
         order: 7,
       }),
       this.#buildStreakLayer({
@@ -1457,6 +1510,20 @@ export class StormRain {
       const x = southEdge ? randRange(rng, 16.25, 20.4) : randRange(rng, 16.22, 16.58);
       const z = southEdge ? randRange(rng, 10.32, 11.12) : randRange(rng, 6.1, 10.6);
       sites.push({ x, y: BURLAP_CANOPY.floorY + 0.012, z, size: randRange(rng, 0.014, 0.036) });
+    }
+
+    // Exposed cave-mouth wooden balcony deck & ascending cave stairs (so P09 sees crisp splashes right outside the cave!)
+    for (let i = 0; i < 85; i++) {
+      const x = randRange(rng, 21.02, 22.56);
+      const z = randRange(rng, 5.98, 7.92);
+      sites.push({ x, y: REFUGE_CAVE.floorY + 0.012, z, size: randRange(rng, 0.016, 0.042) });
+    }
+    for (let i = 0; i < 40; i++) {
+      const t = rng();
+      const x = randRange(rng, 21.22, 22.34);
+      const z = 7.95 + t * 1.42;
+      const y = REFUGE_CAVE.floorY + t * 1.1 + 0.04;
+      sites.push({ x, y, z, size: randRange(rng, 0.014, 0.036) });
     }
 
     // Raindrop splashes across the reef cove water, wet tidal sand & around the moored raft.

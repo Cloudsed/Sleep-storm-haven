@@ -257,7 +257,7 @@ export function createPersonalUmbrella(materials) {
     const oldScale = group.scale.x;
     group.visible = true;
     group.scale.setScalar(0.001);
-    renderer.compile(scene, camera);
+    renderer.compile(group, camera, scene);
     group.scale.setScalar(oldScale);
     group.visible = wasVisible;
   }

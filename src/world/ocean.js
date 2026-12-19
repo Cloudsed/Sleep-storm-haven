@@ -452,24 +452,51 @@ const fragmentShader = /* glsl */ `
     vec2 gradC = fbmSlope(p * 2.6 + vec2(-t * 0.20, t * 0.14));
     slope += gradC * (2.6 * 0.015 * (0.45 + 0.65 * storm) * (1.0 - smoothstep(16.0, 100.0, dist)));
 
-    // rain rings only close to the deck
-    float ringFade = rain * (1.0 - smoothstep(26.0, 80.0, dist)) * (1.0 - 0.3 * storm);
+    // rain rings close to the deck, cove & bridge (3 overlapping scales for rich dense storm water impact!)
+    float ringFade = rain * (1.0 - smoothstep(32.0, 90.0, dist)) * (1.0 - 0.18 * storm);
+    float rainGlintBoost = 0.0;
     if (ringFade > 0.004) {
       vec2 drift = wind * (t * 0.22);
-      slope += rainRings(p - drift, t, 1.85, 3.1) * ringFade;
-      slope += rainRings(p - drift * 1.7, t * 1.17, 3.35, 17.3) * ringFade * 0.55;
+      vec2 r1 = rainRings(p - drift, t, 1.85, 3.1);
+      vec2 r2 = rainRings(p - drift * 1.7, t * 1.17, 3.35, 17.3);
+      vec2 r3 = rainRings(p - drift * 1.25, t * 1.42, 5.10, 41.7);
+      slope += (r1 * 1.32 + r2 * 0.82 + r3 * 0.42) * ringFade;
+      rainGlintBoost = clamp((length(r1) + length(r2)) * 9.5 * ringFade, 0.0, 0.35);
     }
 
     vec3 N = normalize(vec3(baseN.x - slope.x, baseN.y, baseN.z - slope.y));
     N = normalize(vec3(N.x, max(N.y, 0.045), N.z));
 
-    // ------------------------------------------------------------- reflection
+    // --------------------------------------------------------- UE5 Bathymetry & Beer-Lambert Absorption
+    float ang = atan(p.y, p.x);
+    float shoreR = 12.4
+      + 2.4 * sin(ang * 3.0 + 1.7)
+      + 1.6 * sin(ang * 7.0 - 0.6)
+      + 0.9 * sin(ang * 13.0 + 2.2);
+    float rad = length(p);
+    float dMainShore = max(0.0, rad - shoreR + 2.5);
+    float dCoveSand = max(0.0, length(p - vec2(0.0, 5.4)) - 5.2);
+    float dRefugeShore = max(0.0, length(p - vec2(19.2, 4.2)) - 5.5);
+    float dRaftCove = max(0.0, length(p - vec2(15.2, 11.4)) - 4.8);
+    float nearLand = min(min(dMainShore, dCoveSand), min(dRefugeShore, dRaftCove));
+    float waterDepth = clamp(0.35 + nearLand * 0.72 + max(0.0, vWorldPos.y) * 0.55, 0.25, 28.0);
+    // Physical Beer-Lambert exponential light transmittance (red absorbs fastest -> shallow jade-teal, deep indigo!)
+    vec3 beerTransmit = exp(-vec3(0.46, 0.16, 0.095) * waterDepth);
+    float shallowMask = smoothstep(7.5, 0.4, waterDepth);
+
+    // ------------------------------------------------------------- reflection (UE5 Roughness-Modulated Fresnel)
     float ndv = clamp(dot(N, V), 0.0, 1.0);
-    float fres = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+    float detailSlope = length(slope);
+    float waterRough = clamp(0.05 + detailSlope * 0.48 + storm * 0.14, 0.05, 0.62);
+    // Schlick Fresnel with roughness grazing damping (matches UE5 SingleLayerWater)
+    float fres = 0.02 + (0.98 - waterRough * 0.42) * pow(1.0 - ndv, 5.0);
 
     vec3 R = reflect(-V, N);
     R.y = max(R.y, 0.004);
     vec3 reflection = skyColor(R);
+    // Subtle reflected dark storm-cloud structure so waves mirror moody textured clouds, not flat gradient
+    float cloudRefl = fbm3(R.xz / max(0.14, R.y + 0.12) * 1.45 + vec2(t * 0.022, -t * 0.015));
+    reflection *= (0.74 + 0.48 * smoothstep(0.18, 0.84, cloudRefl));
 
     // Long slick wind streaks: some bands of the surface are smoother and
     // darker, some are rougher and catch more sky.
@@ -481,42 +508,51 @@ const fragmentShader = /* glsl */ `
     streakTone *= 0.78 + 0.40 * smoothstep(0.15, 0.85, bigField);
     // A torn gale surface scatters the sky reflection instead of mirroring it;
     // dimming it keeps the heavier sea dark and cinematic rather than milky.
-    streakTone *= mix(1.0, 0.68, smoothstep(0.25, 1.0, storm));
+    streakTone *= mix(1.0, 0.72, smoothstep(0.25, 1.0, storm));
     reflection *= streakTone;
 
-    // ----------------------------------------------------------------- body
+    // ----------------------------------------------------------------- body (UE5 SingleLayerWater SSS + Caustics)
     float crest01 = clamp(vWaveInfo.x * 0.5 + 0.5, 0.0, 1.0);
     float slopeMag = vWaveInfo.z;
     float skyLum = dot(mix(uHorizon, uZenith, 0.55), LUMA);
     float sunLum = dot(uMoonColor, LUMA);
-    float moonPower = clamp(0.30 + sunLum * 3.0, 0.3, 2.2);
+    float moonPower = clamp(0.32 + sunLum * 3.0, 0.32, 2.2);
     float sunHeight = clamp(uMoonDir.y, 0.0, 1.0);
     float lowSun = smoothstep(0.30, 0.72, sunLum) * (1.0 - smoothstep(0.10, 0.45, sunHeight));
 
     float facing = clamp(N.y, 0.0, 1.0);
-    // Deep faces drop to near-black; up-facing faces catch a little sky. This
-    // is the main "bottomless" cue: hard contrast between trough and crest.
-    vec3 body = uDeep * (0.16 + 1.25 * facing);
-    vec3 scatterCol = uDeep * 4.5 + uHorizon * 0.03;
-    float sssMask = smoothstep(0.36, 0.98, crest01) * smoothstep(0.10, 0.70, slopeMag);
-    vec3 downLight = normalize(vec3(uMoonDir.x, 0.10, uMoonDir.z));
-    float backlight = clamp(dot(V, -downLight), 0.0, 1.0);
-    // Subsurface: light leaking through thin, backlit crests -> cold green glow
-    body += scatterCol * sssMask * (0.10 + 0.60 * backlight) * (0.05 + skyLum * 1.8);
-    body *= mix(0.26, 1.10, crest01);
+    // Deep water base + Beer-Lambert shallow jade-teal sandy cove transmission!
+    vec3 shallowCol = mix(uDeep * 3.8 + vec3(0.014, 0.048, 0.046), vec3(0.045, 0.135, 0.125), clamp(skyLum * 1.4, 0.0, 1.0));
+    vec3 bodyBase = mix(uDeep * (0.16 + 1.25 * facing), shallowCol, beerTransmit * shallowMask * 0.72);
+    // Subtle animated underwater refracted caustics on shallow cove sands (< 4.5 m depth)
+    if (shallowMask > 0.02 && dist < 48.0) {
+      float c1 = abs(fbm3(p * 0.72 + vec2(t * 0.24, -t * 0.18)) - 0.5);
+      float c2 = abs(fbm3(p * 1.15 - vec2(t * 0.19, t * 0.26)) - 0.5);
+      float caustic = pow(clamp(1.0 - min(c1, c2) * 3.6, 0.0, 1.0), 3.0);
+      bodyBase += vec3(0.04, 0.11, 0.10) * caustic * shallowMask * (0.18 + skyLum * 1.45 + flash * 1.6);
+    }
+
+    vec3 body = bodyBase;
+    // UE5 Dual-Lobe Subsurface Scattering (SSS): translucent teal-emerald light glowing through thin steep crests!
+    vec3 scatterCol = uDeep * 4.2 + vec3(0.018, 0.072, 0.068) + uHorizon * 0.045;
+    float thinCrest = smoothstep(0.34, 0.98, crest01) * (0.35 + 0.65 * smoothstep(0.08, 0.65, max(slopeMag, detailSlope * 0.6)));
+    vec3 downLight = normalize(vec3(uMoonDir.x, 0.12, uMoonDir.z));
+    float backScatter = pow(clamp(dot(V, -downLight + N * 0.35), 0.0, 1.0), 2.6);
+    float upScatter = pow(clamp(1.0 - ndv, 0.0, 1.0), 2.0) * thinCrest;
+    body += scatterCol * thinCrest * (0.24 + 1.15 * backScatter + 0.45 * upScatter) * (0.08 + skyLum * 2.1 + flash * 1.8);
+    body *= mix(0.28, 1.12, crest01);
     body += uDeep * 0.16;
-    // faint cold green upwelling so night troughs are black-green, not blue
-    body += vec3(0.0008, 0.0024, 0.0019) * (0.60 + skyLum * 3.0);
-    // On a moonless storm night the cabin lights and moon still make the faces
-    // readable; a touch of sky ambient keeps the swell from vanishing.
+    // faint cold green upwelling so night troughs are deep abyssal teal-black
+    body += vec3(0.0009, 0.0028, 0.0024) * (0.65 + skyLum * 3.0);
     body += uHorizon * (0.14 * (1.0 - lowSun)) * (0.25 + 0.95 * crest01);
-    // moonlit crest rims: the dangerous silver edge on the biggest waves
-    body += uHorizon * (0.10 * (1.0 - lowSun)) * smoothstep(0.58, 1.0, crest01)
-      * smoothstep(0.15, 0.60, slopeMag);
-    // looking down into the near water reads darker and deeper
-    body *= 0.70 + 0.30 * (1.0 - smoothstep(0.25, 0.95, ndv));
+    // Crisp moonlit crest rims on heavy swells
+    body += uHorizon * (0.12 * (1.0 - lowSun)) * smoothstep(0.56, 1.0, crest01)
+      * smoothstep(0.14, 0.58, slopeMag);
+    body *= 0.72 + 0.28 * (1.0 - smoothstep(0.25, 0.95, ndv));
 
     vec3 col = mix(body, reflection, fres);
+    // Rain-ring wet micro-glint adds crisp living rain-on-water shimmer up close!
+    col += (uHorizon * 0.18 + uMoonColor * 0.08) * rainGlintBoost * (0.35 + 0.65 * fres);
 
     // Moon / dawn sun glitter. Smoothly filtered by pixel footprint and distance
     // so mid/far water reads as silky moonlit sheen instead of aliased white dots.
@@ -549,38 +585,35 @@ const fragmentShader = /* glsl */ `
       * (0.05 + 0.20 * fres + 0.10 * (0.25 + crest01) + flashGlint);
     col += flashLight;
 
-    // ------------------------------------------------------------------ foam
+    // ------------------------------------------------------------------ foam (UE5 Cellular Lacy Web + Surf)
     float jac = vWaveInfo.y;
-    float compression = 1.0 - smoothstep(0.75, 0.975, jac);
+    float compression = 1.0 - smoothstep(0.74, 0.975, jac);
     float breakField = fbm3(p * 0.34 - vec2(t * 0.085, t * 0.06));
-    float detailSlope = length(slope);
-    float crestness = smoothstep(0.32, 0.94, crest01);
-    float tops = smoothstep(0.55, 0.97, crest01);
-    float slopeExtra = smoothstep(0.16, 0.62, max(slopeMag, detailSlope * 0.85));
+    float crestness = smoothstep(0.30, 0.92, crest01);
+    float tops = smoothstep(0.52, 0.96, crest01);
+    float slopeExtra = smoothstep(0.15, 0.58, max(slopeMag, detailSlope * 0.85));
 
     // A whitecap needs a high, steep, actively breaking crest; multiplying the
     // drivers keeps broad areas from turning into a sheet of foam.
-    float breakDrive = crestness * (0.58 * compression + 0.44 * slopeExtra)
-      + tops * (0.22 + 0.26 * compression);
-    float pattern = 0.52 + 0.88 * patchField + 0.38 * (breakField - 0.44);
-    float whitecap = smoothstep(0.32, 0.60, breakDrive * pattern);
-    whitecap *= (0.10 + 1.25 * storm) * (0.42 + 0.58 * rain);
-    whitecap *= clamp(0.50 + 0.75 * gust, 0.25, 1.5) * (0.80 + 0.35 * microGust);
+    float breakDrive = crestness * (0.62 * compression + 0.46 * slopeExtra)
+      + tops * (0.24 + 0.28 * compression);
+    float pattern = 0.52 + 0.90 * patchField + 0.40 * (breakField - 0.44);
+    float whitecap = smoothstep(0.30, 0.58, breakDrive * pattern);
+    whitecap *= (0.12 + 1.32 * storm) * (0.45 + 0.55 * rain);
+    whitecap *= clamp(0.52 + 0.78 * gust, 0.25, 1.55) * (0.82 + 0.36 * microGust);
 
-    float streakFoam = smoothstep(0.60, 0.82, streakField + (breakField - 0.44) * 0.40)
-      * (0.04 + 0.48 * storm) * (0.55 + 0.45 * rain);
+    // Delicate trailing wind-row foam lace stretching downwind behind crests
+    float streakFoam = smoothstep(0.58, 0.80, streakField + (breakField - 0.44) * 0.42)
+      * (0.05 + 0.52 * storm) * (0.55 + 0.45 * rain);
 
-    // Surf where the swell meets the island shelf and the outlying rocks.
-    float ang = atan(p.y, p.x);
-    float shoreR = 12.4
-      + 2.4 * sin(ang * 3.0 + 1.7)
-      + 1.6 * sin(ang * 7.0 - 0.6)
-      + 0.9 * sin(ang * 13.0 + 2.2);
-    float rad = length(p);
-    float band = 1.0 - smoothstep(shoreR - 1.6, shoreR + 9.5, rad);
-    float churn = fbm3(p * 0.40 + vec2(t * 0.15, -t * 0.12));
-    float wash = 0.30 + 0.70 * (0.5 + 0.5 * sin(t * 1.45 + rad * 0.55 + ang * 2.0));
-    float shoreFoam = band * wash * smoothstep(0.20, 0.70, churn);
+    // Surf where the swell meets the island shelves, sandy coves and outlying rocks.
+    float band = 1.0 - smoothstep(shoreR - 1.6, shoreR + 9.8, rad);
+    float churn = fbm3(p * 0.42 + vec2(t * 0.15, -t * 0.12));
+    float wash = 0.32 + 0.68 * (0.5 + 0.5 * sin(t * 1.48 + rad * 0.55 + ang * 2.0));
+    float shoreFoam = band * wash * smoothstep(0.18, 0.68, churn);
+    // Extra delicate foam rim right where water meets shallow sandy cove beaches!
+    float beachLap = smoothstep(1.65, 0.25, waterDepth) * (0.45 + 0.55 * sin(t * 1.8 - waterDepth * 3.2)) * smoothstep(0.22, 0.72, churn);
+    shoreFoam = max(shoreFoam, beachLap * 0.82);
 
     float rr1 = length(p - vec2(-8.9, -2.5));
     float rr2 = length(p - vec2(8.8, -4.1));
@@ -599,20 +632,21 @@ const fragmentShader = /* glsl */ `
       max(1.0 - smoothstep(5.5, 14.5, rb0), 1.0 - smoothstep(5.0, 14.5, rm1)),
       max(1.0 - smoothstep(5.2, 15.0, rm2), max(1.0 - smoothstep(9.0, 22.0, rm3), 1.0 - smoothstep(9.5, 23.5, rm4))));
     rockBand = max(rockBand, midReefBand * (0.60 + 0.40 * wash));
-    shoreFoam = max(shoreFoam, rockBand * smoothstep(0.16, 0.66, churn) * 1.25);
-    shoreFoam *= (0.28 + 1.15 * storm) * (0.48 + 0.35 * rain);
+    shoreFoam = max(shoreFoam, rockBand * smoothstep(0.16, 0.66, churn) * 1.28);
+    shoreFoam *= (0.30 + 1.18 * storm) * (0.48 + 0.35 * rain);
 
-    float foam = max(whitecap, max(streakFoam * 0.80, min(shoreFoam, 1.0)));
+    float foam = max(whitecap, max(streakFoam * 0.82, min(shoreFoam, 1.0)));
     foam = clamp(foam, 0.0, 1.0);
-    // bubble texture/breakup so foam never reads as a flat ribbon
+    // 2-scale cellular lacy foam web breakup (aerated lace instead of flat milky blotches!)
     float bubble = vnoise(p * 3.1 + vec2(-t * 0.18, t * 0.13));
-    foam *= 0.40 + 0.60 * smoothstep(0.08, 0.88, bubble);
-    foam *= 0.82 + 0.36 * vnoise(p * 5.7 + vec2(t * 0.30, -t * 0.20));
+    float laceWeb = 1.0 - abs(vnoise(p * 6.8 + vec2(t * 0.28, -t * 0.22)) - 0.5) * 2.0;
+    float foamMask = smoothstep(0.08, 0.85, bubble) * (0.52 + 0.48 * laceWeb);
+    foam *= mix(0.28 + 0.72 * foamMask, 0.68 + 0.32 * foamMask, smoothstep(0.55, 0.95, foam));
 
-    float foamLight = 0.25 + skyLum * 2.0;
-    vec3 foamLit = uFoamColor * foamLight * (0.55 + 0.60 * clamp(N.y, 0.0, 1.0));
+    float foamLight = 0.26 + skyLum * 2.1;
+    vec3 foamLit = uFoamColor * foamLight * (0.58 + 0.58 * clamp(N.y, 0.0, 1.0));
     foamLit += uFlashColor * flash * 2.4 * (0.30 + 0.70 * crestness);
-    foamLit += uMoonColor * (moonPower * 0.035 + pow(ndh, 8.0) * 0.03);
+    foamLit += uMoonColor * (moonPower * 0.04 + pow(ndh, 8.0) * 0.035);
     col = mix(col, foamLit, foam * 0.92);
 
     // --------------------------------------------------------- bioluminescence
@@ -627,16 +661,38 @@ const fragmentShader = /* glsl */ `
       col += bioGlow * (1.0 - foam);
     }
 
-    // ------------------------------------------------------------- porch lamp
-    // Warm golden lantern trail dancing across the dark swells below the cabin.
-    vec3 lampDelta = uLampPos - vWorldPos;
-    float lampDist = length(lampDelta);
-    vec3 lampDir = lampDelta / max(lampDist, 0.0001);
-    vec3 lampHalf = normalize(lampDir + V);
-    float lampNdh = clamp(dot(N, lampHalf), 0.0, 1.0);
-    float lampFall = 1.0 / (1.0 + 0.015 * lampDist * lampDist);
-    float lampGlint = pow(lampNdh, 84.0) * 6.8 + pow(lampNdh, 11.0) * 0.075;
-    col += uLampColor * (lampGlint * lampFall + 0.0042 * lampFall) * (0.4 + 0.6 * fres);
+    // ------------------------------------------------------------- multi-lantern bay water reflections
+    // Warm golden lantern ribbons dancing across choppy dark swells from cabin porch, cove, refuge & raft!
+    {
+      vec3 lp0 = uLampPos - vWorldPos;
+      float ld0 = length(lp0);
+      vec3 lh0 = normalize(lp0 / max(ld0, 0.0001) + V);
+      float ndh0 = clamp(dot(N, lh0), 0.0, 1.0);
+      float lf0 = 1.0 / (1.0 + 0.014 * ld0 * ld0);
+      col += uLampColor * ((pow(ndh0, 88.0) * 7.2 + pow(ndh0, 12.0) * 0.085) * lf0 + 0.0045 * lf0) * (0.4 + 0.6 * fres);
+
+      // Secondary warm reflections from under-deck cove, banana-leaf refuge fire/lantern & moored raft lantern
+      float lampNightMask = clamp(dot(uLampColor, LUMA) * 1.4, 0.0, 1.0);
+      if (lampNightMask > 0.02) {
+        vec3 lp1 = vec3(18.1, 9.1, 3.6) - vWorldPos;
+        float ld1 = length(lp1);
+        float ndh1 = clamp(dot(N, normalize(lp1 / max(ld1, 0.0001) + V)), 0.0, 1.0);
+        float lf1 = 1.0 / (1.0 + 0.018 * ld1 * ld1);
+        col += vec3(1.0, 0.64, 0.34) * (pow(ndh1, 76.0) * 4.8 + pow(ndh1, 10.0) * 0.06) * lf1 * lampNightMask * (0.4 + 0.6 * fres);
+
+        vec3 lp2 = vec3(12.2, 2.3, 11.2) - vWorldPos;
+        float ld2 = length(lp2);
+        float ndh2 = clamp(dot(N, normalize(lp2 / max(ld2, 0.0001) + V)), 0.0, 1.0);
+        float lf2 = 1.0 / (1.0 + 0.032 * ld2 * ld2);
+        col += vec3(1.0, 0.72, 0.42) * (pow(ndh2, 68.0) * 4.2 + pow(ndh2, 10.0) * 0.05) * lf2 * lampNightMask * (0.45 + 0.55 * fres);
+
+        vec3 lp3 = vec3(0.4, 2.8, 2.2) - vWorldPos;
+        float ld3 = length(lp3);
+        float ndh3 = clamp(dot(N, normalize(lp3 / max(ld3, 0.0001) + V)), 0.0, 1.0);
+        float lf3 = 1.0 / (1.0 + 0.028 * ld3 * ld3);
+        col += vec3(1.0, 0.68, 0.38) * (pow(ndh3, 72.0) * 3.8 + pow(ndh3, 10.0) * 0.045) * lf3 * lampNightMask * (0.45 + 0.55 * fres);
+      }
+    }
 
     // ------------------------------------------------------------------ haze
     // Match sky.js fog junction smoothly so the sea melts seamlessly into the

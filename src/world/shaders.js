@@ -134,6 +134,146 @@ export function createWindowMaterial() {
 }
 
 // ---------------------------------------------------------------------------
+// Crystal-clear panoramic observatory glass (Chapter XI Modern Lighthouse):
+// Ultra-transparent low-iron storm glass with crisp animated raindrops and
+// vertical gravity-driven rivulets streaming down the pane, catching moonlight,
+// warm observatory accents, and storm flashes with zero milky haze.
+// ---------------------------------------------------------------------------
+
+const lighthouseGlassVertex = /* glsl */ `
+  varying vec2 vUv;
+  varying vec3 vNormalW;
+  varying vec3 vViewDir;
+  void main() {
+    vUv = uv;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vNormalW = normalize(mat3(modelMatrix) * normal);
+    vViewDir = normalize(cameraPosition - wp.xyz);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const lighthouseGlassFragment = /* glsl */ `
+  precision highp float;
+  varying vec2 vUv;
+  varying vec3 vNormalW;
+  varying vec3 vViewDir;
+
+  uniform float uTime;
+  uniform float uRain;
+  uniform float uFlash;
+  uniform float uWarmth;
+
+  float lhHash21(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 41.23);
+    return fract(p.x * p.y);
+  }
+
+  // One layer of crystal-clear falling raindrop heads + thin glistening vertical trails
+  vec2 rainRivulets(vec2 uv, vec2 grid, float speedScale, float seedOff) {
+    vec2 g = uv * grid;
+    float col = floor(g.x);
+    float h = lhHash21(vec2(col + seedOff, 17.3 + seedOff));
+    float h2 = lhHash21(vec2(col * 3.1 + seedOff, 9.7));
+    float onCol = step(0.28, h);
+
+    // Steady downward slide with slight organic stop-and-go gravity pulse
+    float t = uTime * speedScale * (0.55 + 0.85 * h2) + h * 19.0;
+    float cycle = floor(t);
+    float fracT = fract(t);
+    // Subtle jerky gravity slip (beads gather mass, then glide faster down the pane)
+    float dropY = 1.0 - fract(fracT + 0.045 * sin(fracT * 18.84 + h * 6.28));
+
+    // Organic horizontal meander along the vertical trickle path
+    float wiggle = sin(uv.y * 26.0 + h * 41.0 + cycle * 2.1) * 0.16
+                 + sin(uv.y * 58.0 - h2 * 23.0) * 0.07;
+    float cellX = fract(g.x) - 0.5 - (h2 - 0.5) * 0.28 + wiggle;
+    float cellY = fract(g.y);
+
+    // Distance from the moving drop head inside this vertical cell
+    float dy = cellY - dropY;
+    float dyWrap = dy - floor(dy + 0.5);
+    float headR = 0.095 + 0.045 * h;
+    float headD = length(vec2(cellX * 1.45, dyWrap * 2.65));
+    float head = smoothstep(headR, headR * 0.25, headD) * onCol;
+    // Crisp specular crescent highlight on the top-left of each raindrop bead
+    float headSpec = smoothstep(headR * 0.55, 0.0, length(vec2((cellX - 0.025) * 1.45, (dyWrap - 0.025) * 2.65))) * head;
+
+    // Slim wet glistening trail stretching upward behind the falling bead
+    float behind = fract(cellY - dropY); // 0 at head -> 1 far above
+    float trailMask = smoothstep(0.015, 0.06, behind) * smoothstep(0.58, 0.06, behind);
+    float trailWidth = mix(0.045, 0.016, behind);
+    float trail = smoothstep(trailWidth, 0.0, abs(cellX)) * trailMask * onCol * 0.62;
+
+    // Micro residual droplets left along the trail
+    float microCell = fract(cellY * 7.0 + h * 11.0) - 0.5;
+    float micro = smoothstep(0.06, 0.015, length(vec2(cellX * 2.2, microCell * 0.6))) * trailMask * onCol * 0.55;
+
+    return vec2(clamp(head + micro + trail * 0.75, 0.0, 1.3), clamp(headSpec * 1.35 + micro * 0.5 + trail * 0.45, 0.0, 1.3));
+  }
+
+  void main() {
+    vec2 uv = vUv;
+    float rainAmt = clamp(uRain, 0.15, 1.0);
+
+    // Two scrolling falling-drop rivulet layers at distinct scales & speeds
+    vec2 r1 = rainRivulets(uv, vec2(11.0, 1.65), 0.16, 1.3);
+    vec2 r2 = rainRivulets(uv, vec2(21.0, 2.40), 0.24, 7.9);
+
+    // Fine static clinging rain beads between streaks
+    vec2 sg = uv * vec2(26.0, 34.0);
+    vec2 sid = floor(sg);
+    vec2 sf = fract(sg) - 0.5;
+    float sh = lhHash21(sid + 13.7);
+    vec2 soff = (vec2(lhHash21(sid + 4.1), lhHash21(sid + 8.9)) - 0.5) * 0.52;
+    float sr = 0.10 + fract(sh * 7.3) * 0.06;
+    float staticBead = smoothstep(sr, sr * 0.25, length((sf - soff) * vec2(1.0, 1.25))) * step(0.68, sh);
+    float staticSpec = smoothstep(sr * 0.5, 0.0, length(sf - soff + vec2(-0.02, 0.025))) * staticBead;
+
+    float dropMask = clamp((r1.x * 0.95 + r2.x * 0.72 + staticBead * 0.48) * rainAmt, 0.0, 1.4);
+    float specMask = clamp((r1.y * 1.05 + r2.y * 0.80 + staticSpec * 0.65) * rainAmt, 0.0, 1.5);
+
+    // Ultra-clear low-iron glass Fresnel sheen (almost invisible straight-on, crisp cyan-silver glint at edges)
+    float ndotv = abs(dot(normalize(vNormalW), normalize(vViewDir)));
+    float fresnel = pow(1.0 - ndotv, 3.2);
+    // Subtle dark-edge frame tint only at extreme pane borders
+    float paneEdge = 1.0 - smoothstep(0.0, 0.045, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
+
+    vec3 moonTint = vec3(0.58, 0.78, 0.92);
+    vec3 warmGlint = vec3(1.0, 0.78, 0.52);
+    vec3 col = moonTint * (0.14 * fresnel + 0.42 * dropMask + 0.72 * specMask)
+             + warmGlint * (0.28 * specMask + 0.08 * dropMask) * uWarmth
+             + vec3(0.82, 0.92, 1.0) * uFlash * (0.18 + 0.95 * specMask);
+
+    // Crystal-clear base (0.022) so the stormy sea & glowing islands shine through razor-sharp,
+    // while glistening raindrops & trails read vividly!
+    float alpha = 0.022 + fresnel * 0.14 + paneEdge * 0.06 + dropMask * 0.26 + specMask * 0.34;
+    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.82));
+  }
+`;
+
+export function createLighthouseGlassMaterial() {
+  const uniforms = {
+    uTime: { value: 0 },
+    uRain: { value: 0.98 },
+    uFlash: { value: 0 },
+    uWarmth: { value: 0.65 },
+  };
+  const material = new THREE.ShaderMaterial({
+    vertexShader: lighthouseGlassVertex,
+    fragmentShader: lighthouseGlassFragment,
+    uniforms,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+  material.name = 'lighthouse-observatory-rain-glass';
+  return { material, uniforms };
+}
+
+// ---------------------------------------------------------------------------
 // Overhead skylight glass roof (2nd-floor Glass Pavilion):
 // Transparent storm-sky view with animated raindrop impact rings, clinging
 // raindrops sliding slowly toward the front eave, warm lantern glints, and

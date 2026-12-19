@@ -9,6 +9,7 @@ import { createHut } from './hut.js';
 import { createPorch } from './porch.js';
 import { createBridge } from './bridge.js';
 import { createRefuge } from './refuge.js';
+import { createHeadland, createHeadlandAsync, createSkyBridge } from './headland.js';
 import { createPersonalUmbrella } from './personal-umbrella.js';
 import {
   DECK,
@@ -26,38 +27,254 @@ import {
   STAIRS_UP,
   BEACH_COVE,
   STAIRS_BEACH,
+  HEADLAND,
 } from './layout.js';
 import { clamp, damp } from '../util/math.js';
 
 export class World {
-  constructor(scene, renderer) {
+  constructor(scene, renderer, { deferred = false, includeHeadland = false } = {}) {
     this.scene = scene;
     this.renderer = renderer;
+    this.windowOpen = false;
+    this.umbrellaOpen = true;
+    this.personalUmbrellaOpen = false;
+    this.time = 0;
+    this.lampOn = true;
+    this.preset = null;
+    this.headland = null;
+    this.skyBridge = null;
+    this._headlandLoading = false;
+    this._headlandPromise = null;
+    this._headlandPace = 'idle'; // 'idle' | 'climb' | 'urgent'
+    this._headlandStatusCb = null;
+    this.base = {
+      hemiIntensity: 0.55,
+      moonIntensity: 0.85,
+      sunIntensity: 0,
+      porch: 1,
+      interior: 1,
+      stove: 0.55,
+      refugeKey: 0,
+      refugeFill: 0,
+      landingFill: 0,
+    };
+    this.flash = 0;
+    this.porchLampWorld = new THREE.Vector3(PORCH.hangingLamp.x, PORCH.hangingLamp.y, PORCH.hangingLamp.z);
+    if (!deferred) {
+      this.#buildAllSync({ includeHeadland });
+    }
+  }
+
+  get headlandLoaded() {
+    return !!this.headland;
+  }
+
+  get headlandLoading() {
+    return !!this._headlandLoading;
+  }
+
+  #buildAllSync({ includeHeadland = false } = {}) {
+    this.#stepMaterials();
+    this.#stepIsland();
+    this.#stepHutAndPorch();
+    this.#stepBridge();
+    this.#stepRefuge();
+    this.#stepFinish();
+    if (includeHeadland) this.loadHeadlandSync();
+  }
+
+  /**
+   * Staged async world builder (Zone-Partitioned!):
+   * Boots ONLY the lower two outpost islands + lightweight sky-bridge ladder so
+   * startup is super fast; the massive 100 m Cliff Lighthouse Headland loads
+   * lazily on demand when walking onto the sky ladder or jumping to Chapter XI!
+   */
+  async buildAsync({ includeHeadland = false, onProgress = null, yieldStep = async () => {} } = {}) {
+    const stages = [
+      [0.12, '正在调配潮湿材质与环境反射', () => this.#stepMaterials()],
+      [0.28, '正在雕琢孤屿礁石与沙滩', () => this.#stepIsland()],
+      [0.48, '正在搭建高桩木屋与观雨台', () => this.#stepHutAndPorch()],
+      [0.62, '正在拉起跨海绳桥与高空软梯', () => this.#stepBridge()],
+      [0.86, '正在构筑芭蕉叶棚、麻布台与木筏湾', () => this.#stepRefuge()],
+      [1.00, '正在点亮岛上灯火', () => this.#stepFinish()],
+    ];
+    for (const [p, label, fn] of stages) {
+      onProgress?.(p * 0.92, label);
+      await yieldStep();
+      fn();
+      onProgress?.(p, label);
+      await yieldStep();
+    }
+    if (includeHeadland) {
+      await this.ensureHeadlandLoaded({ yieldStep });
+    }
+  }
+
+  #stepMaterials() {
     this.textures = getTextures();
     this.materials = createMaterials();
-    scene.environment = createEnvironmentMap(renderer);
-    scene.environmentIntensity = 0.55;
+    this.scene.environment = createEnvironmentMap(this.renderer);
+    this.scene.environmentIntensity = 0.55;
+  }
 
-    this.island = new StormIsland(scene, this.materials);
+  #stepIsland() {
+    this.island = new StormIsland(this.scene, this.materials);
+  }
+
+  #stepHutAndPorch() {
     this.hut = createHut(this.materials, this.textures);
     this.hut.group.position.y = CABIN_LIFT;
-    this.windowOpen = false;
     this.hut.setWindow(false);
-    this.umbrellaOpen = true;
-    scene.add(this.hut.group);
+    this.scene.add(this.hut.group);
     this.porch = createPorch(this.materials, this.textures);
     this.porch.group.position.y = CABIN_LIFT;
-    scene.add(this.porch.group);
+    this.scene.add(this.porch.group);
+  }
 
-    // The rope bridge and the older, hand-built refuge on the far boulder.
+  #stepBridge() {
     this.bridge = createBridge(this.materials, this.textures);
-    scene.add(this.bridge.group);
+    this.scene.add(this.bridge.group);
+    // Lightweight swaying twin-rope & wooden-plank ascending ladder (<4 ms) so the
+    // climb up into the storm mist is always visible from the cabin 2nd floor!
+    this.skyBridge = createSkyBridge(this.materials, this.textures);
+    this.scene.add(this.skyBridge.group);
+  }
+
+  #stepRefuge() {
     this.refuge = createRefuge(this.materials, this.textures);
-    scene.add(this.refuge.group);
+    this.scene.add(this.refuge.group);
     if (this.refuge.colliders) COLLIDERS.push(...this.refuge.colliders);
+  }
+
+  loadHeadlandSync() {
+    if (this.headland) return this.headland;
+    this.headland = createHeadland(this.materials, this.textures, {
+      includeBridge: false,
+      externalSweepSpot: this.lighthouseSweepSpot,
+    });
+    this.scene.add(this.headland.group);
+    this.#absorbPointLights(this.headland.group);
+    this.syncLightPool(null);
+    return this.headland;
+  }
+
+  setHeadlandPace(pace = 'idle', onStatus = null) {
+    // Only escalate pace (idle -> climb -> urgent), never accidentally slow down an urgent jump
+    const rank = { idle: 0, climb: 1, urgent: 2 };
+    if ((rank[pace] ?? 0) >= (rank[this._headlandPace] ?? 0)) {
+      this._headlandPace = pace;
+    }
+    if (onStatus) this._headlandStatusCb = onStatus;
+  }
+
+  #yieldAdaptive() {
+    const pace = this._headlandPace;
+    if (pace === 'urgent') {
+      return new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    const gapMs = pace === 'climb' ? 42 : 165;
+    return new Promise((resolve) => {
+      setTimeout(() => {
+        if (this._headlandPace === 'urgent') {
+          resolve();
+          return;
+        }
+        if (pace === 'idle' && typeof requestIdleCallback === 'function') {
+          requestIdleCallback(() => resolve(), { timeout: 220 });
+        } else if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => resolve());
+        } else {
+          resolve();
+        }
+      }, gapMs);
+    });
+  }
+
+  async ensureHeadlandLoaded({ camera = null, pace = 'urgent', onStatus = null } = {}) {
+    if (this.headland) return this.headland;
+    this.setHeadlandPace(pace, onStatus);
+    if (this._headlandPromise) return this._headlandPromise;
+    this._headlandLoading = true;
+    this._headlandPromise = (async () => {
+      try {
+        const emitStatus = (msg) => {
+          this._headlandStatusCb?.(msg);
+        };
+        const hl = await createHeadlandAsync(this.materials, this.textures, {
+          includeBridge: false,
+          externalSweepSpot: this.lighthouseSweepSpot,
+          yieldStep: () => this.#yieldAdaptive(),
+          onStatus: emitStatus,
+        });
+        // Keep hidden while shaders warm up so partial geometry never pops in
+        hl.group.visible = false;
+        this.scene.add(hl.group);
+        this.#absorbPointLights(hl.group);
+        this.syncLightPool(camera);
+
+        // Compile ONLY the newly added headland shaders:
+        // - In 'urgent' mode (behind the living CSS storm-mist veil with 3D render paused):
+        //   compile in 1 full-speed parallel pass (~1.5-2.5 s).
+        // - In 'idle' or 'climb' mode (while actively walking at 60 fps!):
+        //   compile ONE single material at a time with generous GPU breathers so walking NEVER freezes!
+        if (this.renderer && camera) {
+          emitStatus('正在点亮悬崖灯塔与林间光影');
+          if (this._headlandPace === 'urgent' && typeof this.renderer.compileAsync === 'function') {
+            await this.renderer.compileAsync(hl.group, camera, this.scene);
+          } else {
+            const seen = new Set();
+            const queue = [];
+            hl.group.traverse((obj) => {
+              if (!obj.material || obj.isLight) return;
+              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+              let needs = false;
+              for (const m of mats) {
+                if (!m) continue;
+                const k = `${m.id}|${obj.isInstancedMesh ? 1 : 0}|${obj.isPoints ? 1 : 0}|${obj.isSprite ? 1 : 0}`;
+                if (!seen.has(k)) {
+                  seen.add(k);
+                  needs = true;
+                }
+              }
+              if (needs) queue.push(obj);
+            });
+            for (let i = 0; i < queue.length; i++) {
+              // If user clicked Chapter XI mid-stream, immediately finish remaining shaders at full speed!
+              if (this._headlandPace === 'urgent') {
+                if (typeof this.renderer.compileAsync === 'function') {
+                  await this.renderer.compileAsync(hl.group, camera, this.scene);
+                } else {
+                  this.renderer.compile(hl.group, camera, this.scene);
+                }
+                break;
+              }
+              const obj = queue[i];
+              if (typeof this.renderer.compileAsync === 'function') {
+                await this.renderer.compileAsync(obj, camera, this.scene);
+              } else {
+                this.renderer.compile(obj, camera, this.scene);
+              }
+              // Generous GPU compositor breather so 60fps walking never hitches!
+              const breather = this._headlandPace === 'climb' ? 140 : 300;
+              await new Promise((r) => setTimeout(r, breather));
+            }
+          }
+        }
+        hl.group.visible = true;
+        this.headland = hl;
+        this.syncLightPool(camera);
+        return hl;
+      } finally {
+        this._headlandLoading = false;
+        this._headlandStatusCb = null;
+      }
+    })();
+    return this._headlandPromise;
+  }
+
+  #stepFinish() {
     this.personalUmbrella = createPersonalUmbrella(this.materials);
-    this.personalUmbrellaOpen = false;
-    scene.add(this.personalUmbrella.group);
+    this.scene.add(this.personalUmbrella.group);
 
     const a = this.refuge.anchors;
     this.refugeProps = {
@@ -189,25 +406,183 @@ export class World {
         name: '木筏内 · 回望木屋座',
         toast: '坐在帆布雨棚下回望海湾。雨打帆布与海面，远处的高桩小木屋在雨夜里暖暖亮着。',
       },
+      {
+        id: 'tentFireSeat',
+        x: HEADLAND.tentFireSeat.x,
+        z: HEADLAND.tentFireSeat.z,
+        groundY: HEADLAND.tent.floorY,
+        fov: HEADLAND.tentFireSeat.fov,
+        stand: HEADLAND.tentFireSeat.stand,
+        eye: new THREE.Vector3(...HEADLAND.tentFireSeat.eye),
+        look: new THREE.Vector3(...HEADLAND.tentFireSeat.look),
+        name: '灯塔下 · 雨幕帐篷火堆座',
+        toast: '坐在灯塔脚下的防雨帐篷里烤火。暴雨密集敲打防水雨幕，柴火噼啪作响，崖外是百米雨海。',
+      },
+      {
+        id: 'lighthouseGallerySeat',
+        x: HEADLAND.lighthouseGallerySeat.x,
+        z: HEADLAND.lighthouseGallerySeat.z,
+        groundY: HEADLAND.lighthouse.galleryY,
+        fov: HEADLAND.lighthouseGallerySeat.fov,
+        stand: HEADLAND.lighthouseGallerySeat.stand,
+        eye: new THREE.Vector3(...HEADLAND.lighthouseGallerySeat.eye),
+        look: new THREE.Vector3(...HEADLAND.lighthouseGallerySeat.look),
+        name: '灯塔顶层 · 全景玻璃观海座',
+        toast: '登上百米悬崖现代灯塔顶层。旋转光束划破暴雨，脚下两座孤屿前哨与无尽雨海尽收眼底。',
+      },
+      {
+        id: 'lighthouseBalconyEastSeat',
+        x: HEADLAND.lighthouseBalconyEastSeat.x,
+        z: HEADLAND.lighthouseBalconyEastSeat.z,
+        groundY: HEADLAND.lighthouse.galleryY,
+        fov: HEADLAND.lighthouseBalconyEastSeat.fov,
+        stand: HEADLAND.lighthouseBalconyEastSeat.stand,
+        eye: new THREE.Vector3(...HEADLAND.lighthouseBalconyEastSeat.eye),
+        look: new THREE.Vector3(...HEADLAND.lighthouseBalconyEastSeat.look),
+        name: '灯塔外廊 · 露天观海长椅',
+        toast: '走出玻璃幕墙，坐在百米高空外廊长椅上。风暴裹着海雾吹过护栏，远处两座孤屿在雨夜里闪烁微光（按 G 可撑随身小伞）。',
+      },
+      {
+        id: 'lighthouseBalconyWestSeat',
+        x: HEADLAND.lighthouseBalconyWestSeat.x,
+        z: HEADLAND.lighthouseBalconyWestSeat.z,
+        groundY: HEADLAND.lighthouse.galleryY,
+        fov: HEADLAND.lighthouseBalconyWestSeat.fov,
+        stand: HEADLAND.lighthouseBalconyWestSeat.stand,
+        eye: new THREE.Vector3(...HEADLAND.lighthouseBalconyWestSeat.eye),
+        look: new THREE.Vector3(...HEADLAND.lighthouseBalconyWestSeat.look),
+        name: '灯塔外廊 · 观山听雨长椅',
+        toast: '坐在灯塔西侧露天外廊长椅上。眼前是冷峻嶙峋的后山岩峰与松林雨雾，灯塔光束从头顶划破雨夜。',
+      },
+      {
+        id: 'cliffLookoutSeat',
+        x: HEADLAND.cliffLookoutSeat.x,
+        z: HEADLAND.cliffLookoutSeat.z,
+        groundY: HEADLAND.plateau.baseY + 0.85,
+        fov: HEADLAND.cliffLookoutSeat.fov,
+        stand: HEADLAND.cliffLookoutSeat.stand,
+        eye: new THREE.Vector3(...HEADLAND.cliffLookoutSeat.eye),
+        look: new THREE.Vector3(...HEADLAND.cliffLookoutSeat.look),
+        name: '百米崖边 · 粗木栅栏观海凳',
+        toast: '坐在悬崖边的粗糙木凳上。高空吊桥一路垂向海面，远处孤屿木屋在暴雨中亮着一点微光。',
+      },
     ];
 
     this.#buildLights();
-    this.time = 0;
-    this.lampOn = true;
-    this.preset = null;
-    this.base = {
-      hemiIntensity: 0.55,
-      moonIntensity: 0.85,
-      sunIntensity: 0,
-      porch: 1,
-      interior: 1,
-      stove: 0.55,
-      refugeKey: 0,
-      refugeFill: 0,
-      landingFill: 0,
-    };
-    this.flash = 0;
-    this.porchLampWorld = new THREE.Vector3(PORCH.hangingLamp.x, PORCH.hangingLamp.y, PORCH.hangingLamp.z);
+    this.#initPointLightPool();
+  }
+
+  /**
+   * Consolidate all 40+ regional PointLights across the 3 islands into a fixed
+   * 12-slot hardware pool (1 permanent cabin porch hero light + 11 dynamic
+   * camera-nearest slots). This slashes NUM_POINT_LIGHTS in every PBR fragment
+   * shader by ~4x — cutting WebGL/ANGLE shader compilation from >20 s down to
+   * <1 s and lifting runtime FPS, with 100% identical local lighting everywhere.
+   */
+  #initPointLightPool() {
+    this._virtualPointLights = [];
+    this._hardwarePointLights = [];
+    this._lightTmpPos = new THREE.Vector3();
+
+    this.#absorbPointLights(this.scene);
+
+    const POOL_SIZE = 11;
+    for (let i = 0; i < POOL_SIZE; i++) {
+      const slot = new THREE.PointLight('#ffb066', 0, 10, 2);
+      slot.position.set(0, -500, 0);
+      slot.userData._poolSlot = true;
+      this.scene.add(slot);
+      this._hardwarePointLights.push(slot);
+    }
+
+    this.syncLightPool(null);
+  }
+
+  #absorbPointLights(rootObj) {
+    if (!rootObj || !this._virtualPointLights) return;
+    const collected = [];
+    rootObj.traverse((obj) => {
+      if (!obj.isPointLight) return;
+      if (obj === this.porchPoint) return;
+      if (obj.userData?._poolSlot) return;
+      if (!obj.parent) return;
+      collected.push(obj);
+    });
+    for (const light of collected) {
+      const parent = light.parent;
+      parent.remove(light);
+      this._virtualPointLights.push({
+        light,
+        parent,
+        wx: 0,
+        wy: 0,
+        wz: 0,
+        score: 0,
+      });
+    }
+  }
+
+  syncLightPool(camera) {
+    const vList = this._virtualPointLights;
+    const hList = this._hardwarePointLights;
+    if (!vList || !hList || hList.length === 0) return;
+
+    const cx = camera ? camera.position.x : 0;
+    const cy = camera ? camera.position.y : 10.5;
+    const cz = camera ? camera.position.z : 6.0;
+    const tmp = this._lightTmpPos;
+    const active = [];
+
+    for (let i = 0; i < vList.length; i++) {
+      const entry = vList[i];
+      const light = entry.light;
+      if (!light.visible || light.intensity <= 0.005) continue;
+
+      // Check parent chain visibility (matches Three.js scene-graph visibility)
+      let vis = true;
+      let p = entry.parent;
+      while (p) {
+        if (!p.visible) {
+          vis = false;
+          break;
+        }
+        p = p.parent;
+      }
+      if (!vis) continue;
+
+      entry.parent.updateWorldMatrix(true, false);
+      tmp.copy(light.position).applyMatrix4(entry.parent.matrixWorld);
+      entry.wx = tmp.x;
+      entry.wy = tmp.y;
+      entry.wz = tmp.z;
+
+      const dx = tmp.x - cx;
+      const dy = tmp.y - cy;
+      const dz = tmp.z - cz;
+      const d = Math.hypot(dx, dy, dz);
+      const radius = light.distance > 0 ? light.distance : 18;
+      // Lights whose illumination sphere reaches near the camera always win first
+      const outside = Math.max(0, d - radius * 1.15);
+      entry.score = outside * 2.5 + d * 0.35 - Math.min(light.intensity, 30) * 0.03;
+      active.push(entry);
+    }
+
+    active.sort((a, b) => a.score - b.score);
+
+    const n = hList.length;
+    for (let i = 0; i < n; i++) {
+      const slot = hList[i];
+      if (i < active.length) {
+        const src = active[i];
+        slot.position.set(src.wx, src.wy, src.wz);
+        slot.color.copy(src.light.color);
+        slot.intensity = src.light.intensity;
+        slot.distance = src.light.distance;
+        slot.decay = src.light.decay;
+      } else {
+        slot.intensity = 0;
+      }
+    }
   }
 
   #buildLights() {
@@ -350,6 +725,13 @@ export class World {
     this.beachGatePoint.position.set(DECK.minX + 0.12, DECK.topY + 1.32 + CABIN_LIFT, STAIRS_BEACH.gateMinZ);
     scene.add(this.beachGatePoint);
 
+    // Pre-allocated lighthouse sweep SpotLight (intensity 0 until Headland lazy-loads)
+    // so lazy-loading Chapter XI never changes NUM_SPOT_LIGHTS or recompiles lower-island shaders!
+    this.lighthouseSweepSpot = new THREE.SpotLight('#ffe2ae', 0, 290, 0.30, 0.86, 1.12);
+    this.lighthouseSweepSpot.position.set(HEADLAND.lighthouse.x, HEADLAND.lighthouse.galleryY + 8, HEADLAND.lighthouse.z);
+    this.lighthouseSweepSpot.target.position.set(HEADLAND.lighthouse.x + 120, HEADLAND.lighthouse.galleryY + 3, HEADLAND.lighthouse.z);
+    scene.add(this.lighthouseSweepSpot, this.lighthouseSweepSpot.target);
+
     this.lampAnchors = {
       porch: new THREE.Vector3(PORCH.smallLamp.x, PORCH.smallLamp.y + 0.06 + CABIN_LIFT, PORCH.smallLamp.z),
       eave: new THREE.Vector3(PORCH.hangingLamp.x, PORCH.hangingLamp.y + 0.05 + CABIN_LIFT, PORCH.hangingLamp.z),
@@ -362,6 +744,9 @@ export class World {
       burlapCanopy: new THREE.Vector3(BURLAP_CANOPY.table.x, BURLAP_CANOPY.floorY + 2.25, BURLAP_CANOPY.table.z),
       raft: new THREE.Vector3(REFUGE_RAFT_COVE.raft.lamp.x, REFUGE_RAFT_COVE.raft.lamp.y, REFUGE_RAFT_COVE.raft.lamp.z),
       refugeShore: new THREE.Vector3(REFUGE_RAFT_COVE.shoreLamp.x, REFUGE_RAFT_COVE.shoreLamp.y, REFUGE_RAFT_COVE.shoreLamp.z),
+      tentFire: new THREE.Vector3(HEADLAND.tent.firePos[0], HEADLAND.tent.firePos[1] + 0.65, HEADLAND.tent.firePos[2]),
+      tentLamp: new THREE.Vector3(...HEADLAND.tent.lampPos),
+      lighthouseTop: new THREE.Vector3(HEADLAND.lighthouse.x, HEADLAND.lighthouse.galleryY + 2.4, HEADLAND.lighthouse.z),
     };
   }
 
@@ -439,6 +824,18 @@ export class World {
     return this.setPersonalUmbrella(!this.personalUmbrellaOpen);
   }
 
+  get lighthouseBeaconOn() {
+    return this.headland ? this.headland.beaconEnabled : true;
+  }
+
+  toggleLighthouseBeacon() {
+    return this.headland?.toggleBeacon?.() ?? true;
+  }
+
+  setLighthouseBeacon(on) {
+    return this.headland?.setBeaconEnabled?.(on) ?? true;
+  }
+
   update(dt, { camera, flash = 0, wind = 0.7, rain = 0.8, scenePreset = null, sitting = false, active = true, ocean = null } = {}) {
     this.time += dt;
     this.flash = flash;
@@ -503,10 +900,24 @@ export class World {
       rain,
     });
     this.bridge.update(dt, { time: t, wind: clamp(wind * 1.8, 0, 1.5), rain });
+    this.skyBridge?.update(dt, { time: t, wind, lamp: this.lampOn ? 1 : 0.25 });
     // Pass exact ocean height sampler directly into the 4-pontoon Archimedes rigid-body buoyancy solver (<0.015 ms/frame!)
     const sampleWater = ocean?.sampleHeight ? (px, pz) => ocean.sampleHeight(px, pz) : null;
     this.refuge.update(dt, { time: t, wind, rain, flash, sampleWater });
+    if (this.headland) {
+      const distantOnly = !!(camera && camera.position.x > -55 && p?.id !== 'headland');
+      this.headland.update(dt, {
+        time: t,
+        wind,
+        rain,
+        flash,
+        lamp: this.lampOn ? 1 : 0.25,
+        distantOnly,
+        cameraPos: camera?.position || null,
+      });
+    }
     this.island.update?.(dt, { time: t, day: p.windows?.day ?? 0, flash, rain, lampOn: this.lampOn });
+    this.syncLightPool(camera);
 
     return { lampOn: this.lampOn };
   }

@@ -88,11 +88,11 @@ function buildSkerryGeometry({ width = 16, height = 5.5, depth = 12, seed = 1, s
     const y = h - 4.4 + smoothEnv * 2.8;
     pos.setY(i, y);
 
-    // Coastal wet slate-basalt grading into lighter weathered crest & subtle lichen
+    // Coastal wet slate-basalt grading into atmospheric weathered crest & subtle lichen
     const elev = clamp((y + 1.2) / Math.max(height + 1.2, 1), 0, 1);
-    col.setRGB(0.16, 0.19, 0.21);
-    col.lerp(new THREE.Color(0.32, 0.35, 0.34), elev * 0.62 + crag * 0.22);
-    col.lerp(new THREE.Color(0.20, 0.27, 0.19), clamp((elev - 0.45) * 1.6, 0, 1) * 0.28);
+    col.setRGB(0.24, 0.28, 0.31);
+    col.lerp(new THREE.Color(0.43, 0.47, 0.46), elev * 0.64 + crag * 0.24);
+    col.lerp(new THREE.Color(0.26, 0.34, 0.26), clamp((elev - 0.42) * 1.6, 0, 1) * 0.30);
     colors[i * 3] = col.r;
     colors[i * 3 + 1] = col.g;
     colors[i * 3 + 2] = col.b;

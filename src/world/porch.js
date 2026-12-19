@@ -87,29 +87,40 @@ export function buildLantern(materials, scale = 1, glowMap = null) {
 // Umbrella
 // ---------------------------------------------------------------------------
 
-function umbrellaCanopyGeometry(radius = 2.5, ribs = 10, segments = 96, rings = 9) {
+function umbrellaCanopyGeometry(radius = 2.5, ribs = 10, segments = 100, rings = 10) {
   const positions = [];
   const uvs = [];
   const indices = [];
   const rimPts = [];
+  const flutterWeights = [];
 
   const ribAngle = TAU / ribs;
-  for (let r = 0; r <= rings; r++) {
-    const t = r / rings;
+  const totalRings = rings + 1; // last ring is a neat turned-down stitched hem valance
+  for (let r = 0; r <= totalRings; r++) {
+    const isValance = r === totalRings;
+    const t = isValance ? 1.0 : r / rings;
     for (let s = 0; s <= segments; s++) {
       const a = (s / segments) * TAU;
-      const panel = (a / ribAngle) % 1;
+      const panelRaw = (a / ribAngle) % 1;
+      const panel = panelRaw < 0 ? panelRaw + 1 : panelRaw;
       const sag = Math.sin(panel * Math.PI);
-      const scallop = Math.pow(t, 5) * (0.045 * sag + 0.018 * Math.sin(a * 13));
-      const rad = radius * t * (1 + Math.pow(t, 6) * 0.012 * sag);
-      const y = -0.66 * Math.pow(t, 1.38) - scallop - Math.sin(panel * Math.PI) * 0.055 * t * t;
+      const scallop = Math.pow(t, 4.2) * (0.042 * sag);
+      const radBase = radius * t * (1 + Math.pow(t, 5.0) * 0.008 * sag);
+      const rad = isValance ? radBase * 0.996 : radBase;
+      const yBase = -0.66 * Math.pow(t, 1.38) - scallop - sag * 0.048 * t * t;
+      const y = isValance ? yBase - (0.056 + 0.018 * sag) : yBase;
       positions.push(Math.cos(a) * rad, y, Math.sin(a) * rad);
-      uvs.push(rad / radius, 1 - t);
-      if (r === rings) rimPts.push(new THREE.Vector3(Math.cos(a) * rad, y, Math.sin(a) * rad));
+      uvs.push(isValance ? 0.99 : rad / radius, isValance ? 0.01 : 1 - t);
+      // Pin cloth strictly at every hardwood rib (sag === 0) and apex (t === 0);
+      // allow gentle billowing ONLY in the taut fabric panels between ribs.
+      const panelBillow = Math.pow(Math.max(0, sag), 1.35);
+      const radialEnv = isValance ? 0.24 : Math.sin(t * Math.PI * 0.88);
+      flutterWeights.push(panelBillow * radialEnv);
+      if (r === rings) rimPts.push(new THREE.Vector3(Math.cos(a) * rad, y - 0.055, Math.sin(a) * rad));
     }
   }
 
-  for (let r = 0; r < rings; r++) {
+  for (let r = 0; r < totalRings; r++) {
     for (let s = 0; s < segments; s++) {
       const a = r * (segments + 1) + s;
       const b = a + segments + 1;
@@ -127,7 +138,8 @@ function umbrellaCanopyGeometry(radius = 2.5, ribs = 10, segments = 96, rings = 
   geo.userData.rimPoints = rimPts;
   geo.userData.ribs = ribs;
   geo.userData.segments = segments;
-  geo.userData.rings = rings;
+  geo.userData.rings = totalRings;
+  geo.userData.flutterWeights = Float32Array.from(flutterWeights);
   return geo;
 }
 
@@ -138,19 +150,25 @@ export function createUmbrella(materials) {
   group.rotation.z = -0.035;
 
   const poleH = PORCH.umbrella.canopyY - DECK.topY;
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.045, poleH, 8), materials.timberDark);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.048, poleH, 10), materials.timberDark);
   pole.position.y = poleH / 2;
   pole.castShadow = true;
   pole.receiveShadow = true;
   group.add(pole);
 
-  // Heavy base, lashed to the deck.
+  // Heavy cast-iron storm base + flat braided hemp deck collar + brass socket collar.
   const bag = new GeometryBag();
-  bag.add('metal', cylinder(0.2, 0.24, 0.09, 12, 0, 0.045, 0, 0, 0, 0, '#4b453b'));
-  bag.add('rope', new THREE.TorusGeometry(0.24, 0.025, 5, 18));
-  for (let i = 0; i < 3; i++) {
-    bag.add('rope', cylinder(0.012, 0.012, 0.22, 4, 0.11 + i * 0.03, 0.05, 0.1, 0.4, i, 0, '#8b795c'));
-  }
+  bag.add('metal', cylinder(0.22, 0.26, 0.085, 14, 0, 0.042, 0, 0, 0, 0, '#46423a'));
+  bag.add('metal', cylinder(0.068, 0.082, 0.22, 10, 0, 0.16, 0, 0, 0, 0, '#3c3933'));
+  bag.add('brass', cylinder(0.056, 0.056, 0.055, 10, 0, 0.27, 0, 0, 0, 0, '#b58d52'));
+  const baseRope = new THREE.TorusGeometry(0.245, 0.024, 6, 20);
+  baseRope.rotateX(Math.PI / 2);
+  baseRope.translate(0, 0.026, 0);
+  bag.add('rope', baseRope);
+  const collarRope = new THREE.TorusGeometry(0.064, 0.015, 5, 14);
+  collarRope.rotateX(Math.PI / 2);
+  collarRope.translate(0, 0.18, 0);
+  bag.add('rope', collarRope);
   bag.build(materials, group, { cast: true, receive: true });
 
   const canopyGroup = new THREE.Group();
@@ -167,55 +185,48 @@ export function createUmbrella(materials) {
   canopy.renderOrder = 1;
   canopyGroup.add(canopy);
 
-  // Seamed hem + ragged flaps: the umbrella has seen a few storms.
-  const rimCurvePoints = canopyGeo.userData.rimPoints.slice(0, -1);
-  const rimCurve = new THREE.CatmullRomCurve3(rimCurvePoints, true);
-  const hem = new THREE.Mesh(new THREE.TubeGeometry(rimCurve, 160, 0.018, 5, true), materials.fabricDark);
-  hem.castShadow = true;
-  canopyGroup.add(hem);
-
-  const tatterGeos = [];
-  const rngTear = mulberry32(177);
-  for (let i = 0; i < 7; i++) {
-    const idx = Math.floor(randRange(rngTear, 0, rimCurvePoints.length - 2));
-    const p0 = rimCurvePoints[idx];
-    const p1 = rimCurvePoints[(idx + 2) % rimCurvePoints.length];
-    const mid = p0.clone().lerp(p1, 0.5);
-    const drop = new THREE.Vector3(
-      mid.x * 0.035,
-      -randRange(rngTear, 0.09, 0.28),
-      mid.z * 0.035
-    );
-    const p2 = mid.clone().add(drop);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute([
-      p0.x, p0.y, p0.z,
-      p1.x, p1.y, p1.z,
-      p2.x, p2.y, p2.z,
-    ], 3));
-    g.computeVertexNormals();
-    tatterGeos.push(g);
-  }
-  const tatters = new THREE.Mesh(mergeGeometries(tatterGeos, false), materials.fabricDark);
-  tatterGeos.forEach((g) => g.dispose());
-  tatters.castShadow = true;
-  canopyGroup.add(tatters);
-
-  // Ribs and finial.
+  // Curved hardwood ribs following the EXACT underside canopy contour + sliding brass runner hub & stretchers.
   const ribs = 10;
   const ribGeos = [];
-  const tipRadius = PORCH.umbrella.radius * 0.92;
+  const brassGeos = [];
+  const ribSegments = 5;
+  const maxRibT = 0.985;
+  const runnerY = -0.44;
+  // Upper crown hub & sliding runner sleeve on pole
+  brassGeos.push(cylinder(0.068, 0.072, 0.075, 12, 0, -0.02, 0, 0, 0, 0, '#b89056'));
+  brassGeos.push(cylinder(0.062, 0.066, 0.095, 12, 0, runnerY, 0, 0, 0, 0, '#b89056'));
+
   for (let i = 0; i < ribs; i++) {
     const a = (i / ribs) * TAU;
-    const tip = new THREE.Vector3(Math.cos(a) * tipRadius, -0.66 * Math.pow(0.92, 1.38), Math.sin(a) * tipRadius);
-    const start = new THREE.Vector3(0, 0.02, 0);
-    ribGeos.push(cylinderBetween(start, tip, 0.012, '#5d4b3b', 5));
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    let prev = new THREE.Vector3(ca * 0.055, -0.022, sa * 0.055);
+    let midJoint = null;
+    for (let k = 1; k <= ribSegments; k++) {
+      const t = (k / ribSegments) * maxRibT;
+      const r = PORCH.umbrella.radius * t;
+      const y = -0.66 * Math.pow(t, 1.38) - 0.022;
+      const pt = new THREE.Vector3(ca * r, y, sa * r);
+      ribGeos.push(cylinderBetween(prev, pt, 0.0115 - t * 0.0025, '#5d4a39', 6));
+      if (k === 2) midJoint = pt.clone();
+      prev = pt;
+    }
+    // Stretcher strut from sliding brass runner hub up to mid-rib joint
+    if (midJoint) {
+      const hubStart = new THREE.Vector3(ca * 0.058, runnerY, sa * 0.058);
+      ribGeos.push(cylinderBetween(hubStart, midJoint, 0.0085, '#685340', 5));
+    }
+    // Neat brass ferrule tip cap seated flush under each rib tip
+    const tipEnd = prev.clone().add(new THREE.Vector3(ca * 0.03, -0.018, sa * 0.03));
+    brassGeos.push(cylinderBetween(prev, tipEnd, 0.011, '#b89056', 6));
   }
   const ribMesh = meshFrom(ribGeos, materials.timberDark, { cast: true, receive: false });
   if (ribMesh) canopyGroup.add(ribMesh);
+  const hardwareMesh = meshFrom(brassGeos, materials.brass, { cast: true, receive: false });
+  if (hardwareMesh) canopyGroup.add(hardwareMesh);
 
-  const finial = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.2, 8), materials.brass);
-  finial.position.y = 0.12;
+  const finial = new THREE.Mesh(new THREE.ConeGeometry(0.058, 0.19, 10), materials.brass);
+  finial.position.y = 0.11;
   finial.castShadow = true;
   canopyGroup.add(finial);
 
@@ -266,6 +277,7 @@ export function createUmbrella(materials) {
     wet: 0.5,
     canopySegments: canopyGeo.userData.segments,
     canopyRings: canopyGeo.userData.rings,
+    flutterWeights: canopyGeo.userData.flutterWeights,
     canopyCenter: new THREE.Vector3(PORCH.umbrella.x, DECK.topY + poleH - 0.5, PORCH.umbrella.z),
     umbrellaLantern,
     umbrellaLamp,
@@ -671,9 +683,9 @@ export function createPorch(materials, textureBundle) {
     dang.translate(4.42, DECK.topY + 0.045 + i * 0.035, 1.78);
     clutter.add('rope', dang);
   }
-  // crate (kept clear of both the 2nd-floor stair foot and the beach stair gate)
-  const cx = -4.34;
-  const cz = 2.54;
+  // crate (relocated neatly to front-west railing so the widened 2nd-floor stair entrance stays 100% open!)
+  const cx = -3.35;
+  const cz = 4.40;
   clutter.add('timberDark', box(0.72, 0.56, 0.72, cx, DECK.topY + 0.28, cz, 0, 0.18, 0, '#66513c', 0.05));
   for (let i = 0; i < 4; i++) {
     const off = -0.27 + i * 0.18;
@@ -806,26 +818,39 @@ export function createPorch(materials, textureBundle) {
     umbrella.userData.umbrellaLamp.visible = true;
     umbrella.userData.umbrellaLamp.intensity = 7 * lampLevel * openEase * (0.92 + Math.sin(time.value * 8.1) * 0.05);
 
-    // Fabric breathing in the gale.
-    const w = 0.4 + wind * 1.3;
+    // Taut rain-loaded canvas breathing ONLY in the cloth panels between hardwood ribs,
+    // using integer harmonics of the 12.5 s seamless loop period (zero rib detachment, zero xfade ghosting!).
+    const w = 0.35 + clamp(wind, 0, 1.4) * 0.65;
+    const W0 = TAU / 12.5;
+    const tLoop = time.value;
     const segCount = umbrella.userData.canopySegments;
     const ringCount = umbrella.userData.canopyRings;
+    const fWeights = umbrella.userData.flutterWeights;
     const stride = segCount + 1;
     for (let i = 0; i <= ringCount; i++) {
-      const t = i / ringCount;
+      const t = Math.min(1, i / Math.max(1, ringCount - 1));
       for (let s = 0; s <= segCount; s++) {
         const idx = i * stride + s;
         const bx = rimBase[idx * 3];
         const by = rimBase[idx * 3 + 1];
         const bz = rimBase[idx * 3 + 2];
+        const fw = fWeights ? fWeights[idx] : 0;
+        if (fw <= 0.0005) {
+          canopyPos.setXYZ(idx, bx, by, bz);
+          continue;
+        }
         const a = (s / segCount) * TAU;
-        const flutter = Math.sin(time.value * (4.2 + wind * 2.4) + a * 3.1 + t * 4.7) * 0.022 * t * w;
-        const gust = Math.sin(time.value * 1.6 + a * 1.3) * 0.035 * t * w;
+        const billow =
+          (Math.sin(tLoop * (W0 * 4) + a * 3.0 + t * 3.2) * 0.013 +
+            Math.sin(tLoop * (W0 * 8) - a * 5.0 + t * 5.4) * 0.005) *
+          fw *
+          w;
+        const microOut = Math.sin(tLoop * (W0 * 4) + a * 2.0) * 0.004 * fw * w;
         canopyPos.setXYZ(
           idx,
-          bx + Math.cos(a) * (gust + flutter) + Math.sin(a * 5 + time.value * 2.1) * 0.006 * t * w,
-          by + Math.sin(a * 2.2 + time.value * 3.6) * 0.026 * t * w - Math.abs(flutter) * 0.8,
-          bz + Math.sin(a) * (gust + flutter) + Math.cos(a * 4 + time.value * 1.8) * 0.006 * t * w
+          bx + Math.cos(a) * microOut,
+          by + billow,
+          bz + Math.sin(a) * microOut
         );
       }
     }
@@ -836,9 +861,10 @@ export function createPorch(materials, textureBundle) {
       canopyGeo.attributes.normal.needsUpdate = true;
       waveAccum = 0;
     }
-    umbrella.rotation.x = 0.1 + Math.sin(time.value * 0.83) * 0.013 * w;
-    umbrella.rotation.z = -0.035 + Math.sin(time.value * 0.61 + 1.2) * 0.017 * w;
-    umbrella.rotation.y = Math.sin(time.value * 0.37) * 0.014 * w;
+    // Sturdy lashed storm-parasol micro-sway locked to 12.5 s loop harmonics (zero ghosting!)
+    umbrella.rotation.x = 0.1 + Math.sin(tLoop * W0) * 0.0032 * w;
+    umbrella.rotation.z = -0.035 + Math.sin(tLoop * (W0 * 2) + 0.9) * 0.0034 * w;
+    umbrella.rotation.y = Math.sin(tLoop * W0 + 0.4) * 0.0024 * w;
 
     // The little lantern under the umbrella.
     const uLamp = umbrella.userData.umbrellaLantern;

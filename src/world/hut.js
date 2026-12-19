@@ -21,6 +21,7 @@ import {
   INTERIOR_LAMP,
   STOVE_LIGHT,
   CABIN_LIFT,
+  beachHeightAt,
 } from './layout.js';
 import { buildLantern, Steam, DripCurtain } from './porch.js';
 import { mulberry32, randRange, TAU, damp } from '../util/math.js';
@@ -189,27 +190,38 @@ function buildStilts(bag) {
   for (let i = 0; i < posts.length; i++) {
     const [x, z] = posts[i];
     const top = DECK.topY - 0.38;
-    // Root stilts solidly below the sandy beach floor (world y ≈ 0.2..1.0).
-    const bottomWorld = randRange(rng, 0.15, 0.95);
+    // Keep west outer stilts strictly vertical (no outward flare) so the wide
+    // coastal staircase descending to the beach has 100% unobstructed clearance!
+    const isWestOuter = x < -4.0 && z > -2.0;
+    const flare = isWestOuter ? 1.0 : Math.abs(x) < 3.5 && z > -2 ? 1.04 : 1.11;
+    const leanX = isWestOuter ? 0 : randRange(rng, -0.18, 0.18);
+    const leanZ = isWestOuter ? 0 : randRange(rng, -0.18, 0.18);
+    const footX = x * flare + leanX;
+    const footZ = z * flare + leanZ;
+    // Drive EVERY stilt deeply into the sandy beach / seabed (never floating above troughs!)
+    const groundY = beachHeightAt(footX, footZ);
+    const bottomWorld = Math.min(groundY - 0.65, -1.55);
     const bottom = bottomWorld - CABIN_LIFT;
-    const flare = Math.abs(x) < 3.5 && z > -2 ? 1.04 : 1.11;
-    const leanX = randRange(rng, -0.18, 0.18);
-    const leanZ = randRange(rng, -0.18, 0.18);
-    const bottomPos = new THREE.Vector3(x * flare + leanX, bottom, z * flare + leanZ);
-    bag.add('timberDark', strut(new THREE.Vector3(x, top, z), bottomPos, randRange(rng, 0.2, 0.25), '#756149', 7));
+    const stiltR = randRange(rng, 0.2, 0.245);
+    const topPos = new THREE.Vector3(x, top, z);
+    const bottomPos = new THREE.Vector3(footX, bottom, footZ);
+    bag.add('timberDark', strut(topPos, bottomPos, stiltR, '#756149', 8));
     bottoms.push(bottomPos);
-    // rope lashing where the post meets the rim
-    addTorus(bag, 'rope', 0.28, 0.026, x, DECK.topY - 0.55, z, Math.PI / 2, 0, 0, '#807054');
-    // subtle weathered tide ring near the base of outer pilings
+    // Snug rope lashing where the post meets the rim beam
+    addTorus(bag, 'rope', stiltR + 0.018, 0.024, x, DECK.topY - 0.55, z, Math.PI / 2, 0, 0, '#807054');
+    // Subtle weathered tide moss ring aligned cleanly on the leaning stilt centerline
     if (Math.abs(x) > 3.5 && i % 2 === 0) {
-      addTorus(bag, 'moss', 0.24, 0.032, bottomPos.x, -CABIN_LIFT + randRange(rng, 1.3, 1.7), bottomPos.z, Math.PI / 2, 0, 0, '#4c5a38');
+      const ringLocalY = -CABIN_LIFT + randRange(rng, 1.25, 1.65);
+      const frac = Math.max(0.05, Math.min(0.95, (top - ringLocalY) / Math.max(0.5, top - bottom)));
+      const ringPos = new THREE.Vector3().lerpVectors(topPos, bottomPos, frac);
+      addTorus(bag, 'moss', stiltR + 0.016, 0.026, ringPos.x, ringPos.y, ringPos.z, Math.PI / 2, 0, 0, '#4c5a38');
     }
   }
 
-  // Diagonal cross bracing kept on the outer left/right sides and back bays so
-  // the central sandy cove and front ocean horizon stay completely open.
+  // Diagonal cross bracing kept on the east side and back bays (west side [0,4]
+  // omitted completely so the 2-flight beach staircase stays 100% open!).
   const sidePairs = [
-    [0, 4], [3, 7],
+    [3, 7],
     [4, 8], [5, 9], [6, 10], [7, 11],
   ];
   for (let i = 0; i < sidePairs.length; i++) {
@@ -263,15 +275,15 @@ function buildStilts(bag) {
   }
 
   // Tall splintered stumps of older pilings flanking the outer sides (avoiding
-  // the open front-south ocean sightline and west beach staircase).
-  const stumpAngles = [0.22, 0.68, 2.55, 3.65, 4.45, 5.45];
+  // the open front-south ocean sightline and west beach staircase corridor).
+  const stumpAngles = [0.22, 0.68, 4.45, 5.45];
   for (let i = 0; i < stumpAngles.length; i++) {
     const angle = stumpAngles[i];
     const x = Math.cos(angle) * randRange(rng, 6.6, 8.2);
     const z = Math.sin(angle) * randRange(rng, 6.2, 7.8);
     if (Math.abs(x) < 4.5 && z > 2.5) continue;
     const top = randRange(rng, DECK.topY + 0.2, DECK.topY + 0.9);
-    const bottom = randRange(rng, 0.1, 1.0) - CABIN_LIFT;
+    const bottom = -2.0 - CABIN_LIFT;
     bag.add('timberDark', strut(
       new THREE.Vector3(x, top, z),
       new THREE.Vector3(x + randRange(rng, -1.4, 1.4), bottom, z + randRange(rng, -1.4, 1.4)),
@@ -292,7 +304,7 @@ function buildRailing(bag) {
   const post = (x, z) => {
     bag.add('timberDark', box(0.14, railH, 0.14, x, y0 + railH / 2, z, 0, 0, 0, '#b09a7f', 0.06));
     bag.add('timberDark', box(0.18, 0.06, 0.18, x, y0 + railH + 0.03, z, 0, 0, 0, '#8d775e', 0.03));
-    addTorus(bag, 'rope', 0.12, 0.018, x, y0 + 0.28, z, Math.PI / 2, 0, 0, '#77664c');
+    addTorus(bag, 'rope', 0.098, 0.017, x, y0 + 0.28, z, Math.PI / 2, 0, 0, '#77664c');
   };
 
   // Front rail.
@@ -522,8 +534,8 @@ function buildWalls(bag) {
     ));
     addTorus(bag, 'rope', 0.2, 0.022, px, DECK.topY + 1.72, 1.66, Math.PI / 2, 0, 0, '#7d6b50');
   }
-  // Rear corner posts supporting the cantilevered 2nd-floor terrace wings.
-  for (const px of [-4.22, 4.22]) {
+  // Rear corner posts supporting the cantilevered 2nd-floor terrace wings (west post aligned cleanly with UPPER_DECK.minX).
+  for (const px of [-3.58, 4.22]) {
     bag.add('timberDark', box(0.15, 2.66, 0.15, px, DECK.topY + 1.33, -4.68, 0, 0, 0, '#917a5f', 0.03));
   }
 
@@ -743,7 +755,8 @@ function buildUpperTerrace(bag, materials, group, textureBundle) {
   const gap = 0.035;
   const count = Math.floor(w / (plankW + gap));
   const usable = count * (plankW + gap) - gap;
-  const startX = -(usable / 2) + plankW / 2;
+  const midX = (UPPER_DECK.minX + UPPER_DECK.maxX) / 2;
+  const startX = midX - usable / 2 + plankW / 2;
   for (let i = 0; i < count; i++) {
     const x = startX + i * (plankW + gap);
     const len = d - randRange(rng, 0, 0.08);
@@ -752,13 +765,12 @@ function buildUpperTerrace(bag, materials, group, textureBundle) {
     bag.add('deck', box(plankW - 0.01, UPPER_DECK.thickness, len, x, y, z, 0, 0, 0, '#e5dfd2', 0.075));
   }
   // Rim fascia & carrying joists (also forms the protective porch ceiling below)
-  bag.add('timberDark', box(w + 0.24, 0.24, 0.18, 0, yTop - 0.18, UPPER_DECK.maxZ + 0.05, 0, 0, 0, '#8d785f', 0.03));
-  bag.add('timberDark', box(w + 0.24, 0.24, 0.18, 0, yTop - 0.18, UPPER_DECK.minZ - 0.05, 0, 0, 0, '#86725a', 0.03));
-  for (const sx of [-1, 1]) {
-    bag.add('timberDark', box(0.18, 0.24, d + 0.2, sx * (UPPER_DECK.maxX + 0.04), yTop - 0.18, midZ, 0, 0, 0, '#8b765d', 0.03));
-  }
-  for (let i = 0; i < 9; i++) {
-    const x = -4.1 + i * 1.025;
+  bag.add('timberDark', box(w + 0.24, 0.24, 0.18, midX, yTop - 0.18, UPPER_DECK.maxZ + 0.05, 0, 0, 0, '#8d785f', 0.03));
+  bag.add('timberDark', box(w + 0.24, 0.24, 0.18, midX, yTop - 0.18, UPPER_DECK.minZ - 0.05, 0, 0, 0, '#86725a', 0.03));
+  bag.add('timberDark', box(0.18, 0.24, d + 0.2, UPPER_DECK.minX - 0.04, yTop - 0.18, midZ, 0, 0, 0, '#8b765d', 0.03));
+  bag.add('timberDark', box(0.18, 0.24, d + 0.2, UPPER_DECK.maxX + 0.04, yTop - 0.18, midZ, 0, 0, 0, '#8b765d', 0.03));
+  for (let i = 0; i < 8; i++) {
+    const x = UPPER_DECK.minX + 0.22 + (i / 7) * (w - 0.44);
     bag.add('timberDark', box(0.11, 0.16, d - 0.05, x, yTop - 0.24, midZ, 0, 0, 0, '#6b5843', 0.04));
   }
   // Watertight dark membrane sheet under the 2nd-floor planks so 1st-floor
@@ -768,14 +780,16 @@ function buildUpperTerrace(bag, materials, group, textureBundle) {
     new THREE.MeshBasicMaterial({ color: '#030405', side: THREE.DoubleSide })
   );
   underUpper.rotation.x = -Math.PI / 2;
-  underUpper.position.set(0, yTop - 0.175, midZ);
+  underUpper.position.set(midX, yTop - 0.175, midZ);
   group.add(underUpper);
 
   // --- 2. 2nd-floor perimeter railings (open on west-north for stair landing) ---
   const railH = 1.02;
   const frontZ = UPPER_DECK.maxZ - 0.08;
   const backZ = UPPER_DECK.minZ + 0.08;
-  const sideX = UPPER_DECK.maxX - 0.08;
+  const eastX = UPPER_DECK.maxX - 0.08;
+  const westX = UPPER_DECK.minX + 0.08;
+  const spanX = eastX - westX;
   const addUpperPost = (x, z) => {
     bag.add('timberDark', box(0.12, railH, 0.12, x, yTop + railH / 2, z, 0, 0, 0, '#a89277', 0.05));
     bag.add('timberDark', box(0.16, 0.05, 0.16, x, yTop + railH + 0.025, z, 0, 0, 0, '#867058', 0.03));
@@ -783,39 +797,39 @@ function buildUpperTerrace(bag, materials, group, textureBundle) {
   // Front & back rails
   for (const rz of [frontZ, backZ]) {
     for (let i = 0; i < 7; i++) {
-      addUpperPost(-sideX + (i / 6) * sideX * 2, rz);
+      addUpperPost(westX + (i / 6) * spanX, rz);
     }
-    bag.add('timberDark', box(sideX * 2 + 0.16, 0.095, 0.14, 0, yTop + railH, rz, 0, 0, 0, '#ab9478', 0.03));
-    bag.add('timberDark', box(sideX * 2 + 0.08, 0.06, 0.075, 0, yTop + 0.52, rz, 0, 0, 0, '#917a61', 0.03));
-    for (let i = 1; i < 30; i++) {
+    bag.add('timberDark', box(spanX + 0.16, 0.095, 0.14, midX, yTop + railH, rz, 0, 0, 0, '#ab9478', 0.03));
+    bag.add('timberDark', box(spanX + 0.08, 0.06, 0.075, midX, yTop + 0.52, rz, 0, 0, 0, '#917a61', 0.03));
+    for (let i = 1; i < 28; i++) {
       if (i % 5 === 0) continue;
-      const bx = -sideX + (i / 30) * sideX * 2;
+      const bx = westX + (i / 28) * spanX;
       bag.add('timber', box(0.038, 0.84, 0.038, bx, yTop + 0.44, rz, 0, 0, 0, '#9c866b', 0.05));
     }
   }
   // East full rail
   for (let i = 1; i < 5; i++) {
-    addUpperPost(sideX, backZ + (i / 5) * (frontZ - backZ));
+    addUpperPost(eastX, backZ + (i / 5) * (frontZ - backZ));
   }
-  bag.add('timberDark', box(0.14, 0.095, frontZ - backZ + 0.12, sideX, yTop + railH, midZ, 0, 0, 0, '#ab9478', 0.03));
-  bag.add('timberDark', box(0.075, 0.06, frontZ - backZ, sideX, yTop + 0.52, midZ, 0, 0, 0, '#917a61', 0.03));
+  bag.add('timberDark', box(0.14, 0.095, frontZ - backZ + 0.12, eastX, yTop + railH, midZ, 0, 0, 0, '#ab9478', 0.03));
+  bag.add('timberDark', box(0.075, 0.06, frontZ - backZ, eastX, yTop + 0.52, midZ, 0, 0, 0, '#917a61', 0.03));
   for (let i = 1; i < 22; i++) {
     if (i % 4 === 0) continue;
     const bz = backZ + (i / 22) * (frontZ - backZ);
-    bag.add('timber', box(0.038, 0.84, 0.038, sideX, yTop + 0.44, bz, 0, 0, 0, '#9c866b', 0.05));
+    bag.add('timber', box(0.038, 0.84, 0.038, eastX, yTop + 0.44, bz, 0, 0, 0, '#9c866b', 0.05));
   }
   // West rail (only south of stair entry: z = -3.32 .. frontZ)
   const westStartZ = STAIRS_UP.endZ;
   const westSpan = frontZ - westStartZ;
   for (let i = 0; i <= 3; i++) {
-    addUpperPost(-sideX, westStartZ + (i / 3) * westSpan);
+    addUpperPost(westX, westStartZ + (i / 3) * westSpan);
   }
-  bag.add('timberDark', box(0.14, 0.095, westSpan + 0.1, -sideX, yTop + railH, (westStartZ + frontZ) / 2, 0, 0, 0, '#ab9478', 0.03));
-  bag.add('timberDark', box(0.075, 0.06, westSpan, -sideX, yTop + 0.52, (westStartZ + frontZ) / 2, 0, 0, 0, '#917a61', 0.03));
+  bag.add('timberDark', box(0.14, 0.095, westSpan + 0.1, westX, yTop + railH, (westStartZ + frontZ) / 2, 0, 0, 0, '#ab9478', 0.03));
+  bag.add('timberDark', box(0.075, 0.06, westSpan, westX, yTop + 0.52, (westStartZ + frontZ) / 2, 0, 0, 0, '#917a61', 0.03));
   for (let i = 1; i < 16; i++) {
     if (i % 5 === 0) continue;
     const bz = westStartZ + (i / 16) * westSpan;
-    bag.add('timber', box(0.038, 0.84, 0.038, -sideX, yTop + 0.44, bz, 0, 0, 0, '#9c866b', 0.05));
+    bag.add('timber', box(0.038, 0.84, 0.038, westX, yTop + 0.44, bz, 0, 0, 0, '#9c866b', 0.05));
   }
 
   // --- 3. Exterior west wooden staircase + upper landing ---
@@ -843,11 +857,19 @@ function buildUpperTerrace(bag, materials, group, textureBundle) {
   const landD = STAIRS_UP.endZ - STAIRS_UP.landingMinZ;
   const landMidZ = (STAIRS_UP.endZ + STAIRS_UP.landingMinZ) / 2;
   bag.add('deck', box(stW + 0.14, 0.15, landD + 0.1, stMidX + 0.03, yTop - 0.075, landMidZ, 0, 0, 0, '#e2dacb', 0.05));
-  // Supporting legs under landing & stair midpoint down to 1st-floor deck
+  // Supporting legs under landing & stair midpoint down to 1st-floor deck + diagonal knee braces
   for (const lz of [STAIRS_UP.landingMinZ + 0.08, STAIRS_UP.endZ - 0.05]) {
     bag.add('timberDark', box(0.14, riseTotal, 0.14, STAIRS_UP.minX + 0.05, DECK.topY + riseTotal / 2, lz, 0, 0, 0, '#856e56', 0.03));
+    bag.add('timberDark', strut(
+      new THREE.Vector3(STAIRS_UP.minX + 0.08, yTop - 0.72, lz),
+      new THREE.Vector3(STAIRS_UP.minX + 0.62, yTop - 0.14, lz),
+      0.048,
+      '#78634c',
+      5
+    ));
   }
   bag.add('timberDark', box(0.12, riseTotal * 0.52, 0.12, STAIRS_UP.minX + 0.05, DECK.topY + riseTotal * 0.26, -0.92, 0, 0, 0, '#7c6750', 0.03));
+  bag.add('timberDark', box(0.12, riseTotal * 0.52, 0.12, STAIRS_UP.maxX - 0.05, DECK.topY + riseTotal * 0.26, -0.92, 0, 0, 0, '#7c6750', 0.03));
   // Stair outer handrail (west side) + landing north/west safety railings
   const outerRailX = STAIRS_UP.minX + 0.04;
   bag.add('timberDark', strut(
@@ -870,12 +892,15 @@ function buildUpperTerrace(bag, materials, group, textureBundle) {
     const pz = STAIRS_UP.startZ - t * runTotal;
     bag.add('timberDark', box(0.08, 0.98, 0.08, outerRailX, py + 0.49, pz, 0, 0, 0, '#967f65', 0.04));
   }
-  // Landing north & west safety rails
+  // Landing north safety rail (west side stays open as the high suspension bridge gateway!)
   addUpperPost(outerRailX, STAIRS_UP.landingMinZ + 0.06);
-  bag.add('timberDark', box(0.12, 0.09, landD + 0.12, outerRailX, yTop + railH, landMidZ, 0, 0, 0, '#ab9478', 0.03));
-  bag.add('timberDark', box(0.07, 0.055, landD, outerRailX, yTop + 0.52, landMidZ, 0, 0, 0, '#917a61', 0.03));
+  addUpperPost(outerRailX, STAIRS_UP.endZ - 0.04);
   bag.add('timberDark', box(stW + 0.22, 0.09, 0.12, stMidX + 0.06, yTop + railH, STAIRS_UP.landingMinZ + 0.06, 0, 0, 0, '#ab9478', 0.03));
   bag.add('timberDark', box(stW + 0.14, 0.055, 0.07, stMidX + 0.06, yTop + 0.52, STAIRS_UP.landingMinZ + 0.06, 0, 0, 0, '#917a61', 0.03));
+  // Overhead timber gateway arch header marking the ascending bridge to the Cliff Lighthouse Island
+  bag.add('timberDark', box(0.14, 1.48, 0.14, outerRailX, yTop + railH + 0.72, STAIRS_UP.landingMinZ + 0.06, 0, 0, 0, '#8d755a', 0.03));
+  bag.add('timberDark', box(0.14, 1.48, 0.14, outerRailX, yTop + railH + 0.72, STAIRS_UP.endZ - 0.04, 0, 0, 0, '#8d755a', 0.03));
+  bag.add('timberDark', box(0.18, 0.14, landD + 0.34, outerRailX, yTop + railH + 1.44, landMidZ, 0, 0, 0, '#7c664e', 0.03));
   // Warm brass lantern on the upper landing post
   const stairLantern = buildLantern(materials, 0.72, textureBundle.softGlowMap);
   stairLantern.position.set(outerRailX + 0.08, yTop + railH + 0.22, STAIRS_UP.landingMinZ + 0.14);
@@ -1349,8 +1374,8 @@ function buildBeachStairsAndCove(bag, materials, group, textureBundle) {
   const railH = 0.94;
 
   // --- 1. Upper entry balcony outside west deck gate ---
-  const gateMidX = (STAIRS_BEACH.upperMinX + -5.36) / 2;
-  const gateW = -5.36 - STAIRS_BEACH.upperMinX;
+  const gateMidX = (STAIRS_BEACH.upperMinX + -4.95) / 2;
+  const gateW = -4.95 - STAIRS_BEACH.upperMinX;
   const gateMidZ = (STAIRS_BEACH.gateMinZ + STAIRS_BEACH.gateMaxZ) / 2;
   const gateD = STAIRS_BEACH.gateMaxZ - STAIRS_BEACH.gateMinZ;
   bag.add('deck', box(gateW, 0.14, gateD, gateMidX, yTop - 0.07, gateMidZ, 0, 0, 0, '#d8cfb8', 0.06));

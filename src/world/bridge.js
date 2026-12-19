@@ -549,13 +549,14 @@ function buildEndFrame(bag, near) {
     const knot = axes[i](DECK_Y + 1.06, new THREE.Vector3());
     bag.add('rope', cylinder(0.052, 0.034, 0.2, 5, knot.x, knot.y, knot.z, 0.3, i * 0.6, 0.4, '#8d7a58', 0.05));
 
-    // Diagonal braces back to the deck / rock.
-    const braceX = near ? px + 0.42 : px + 0.44;
+    // Diagonal braces anchored BACK onto the solid cabin deck (near) or refuge rock ledge (far) — never over the ocean gap!
+    const braceX = near ? px - 0.44 : px + 0.44;
+    const braceTop = axes[i](DECK_Y + heights[i] - 0.14, new THREE.Vector3());
     bag.add(
       'timberDark',
       strutGeo(
-        new THREE.Vector3(postX[i], DECK_Y + heights[i] - 0.12, postZ[i]),
-        new THREE.Vector3(braceX, DECK_Y + 0.03, postZ[i] + (i === 0 ? -0.16 : 0.16)),
+        braceTop,
+        new THREE.Vector3(braceX, DECK_Y + 0.03, postZ[i] + (i === 0 ? -0.14 : 0.14)),
         0.034,
         '#7b6a53',
         0.06,
@@ -575,10 +576,10 @@ function buildEndFrame(bag, near) {
       bag.add('rope', strutGeo(b, c, 0.013, '#7f6e4f', 0.05, 4));
     }
   } else {
-    // Tangled spare line knotted round the rock-side post.
+    // Snug spare line knotted tightly round the rock-side post.
     for (let i = 0; i < 2; i++) {
-      const p = axes[0](DECK_Y + 0.72 - i * 0.12, new THREE.Vector3());
-      bag.add('rope', wrapGeo(0.088 + i * 0.012, 0.016, p.x, p.y, p.z - 0.01, 'y', '#8b7856', 0.05));
+      const p = axes[0](DECK_Y + 0.72 - i * 0.10, new THREE.Vector3());
+      bag.add('rope', wrapGeo(0.072 + i * 0.006, 0.014, p.x, p.y, p.z, 'y', '#8b7856', 0.05));
     }
   }
 }

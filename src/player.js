@@ -218,10 +218,11 @@ export class Player {
 
   /** Sit on a rock bench etc., remembering exactly where to stand back up. */
   sitExternal(eye, yaw, pitch = 0, fov = 70) {
+    const exactEyeY = this.groundY + this.standHeight;
     this.externalReturn = {
       x: this.position.x,
       z: this.position.z,
-      eyeY: this.position.y,
+      eyeY: exactEyeY,
       groundY: this.groundY,
       yaw: this.yaw,
       pitch: this.pitch,
@@ -235,10 +236,13 @@ export class Player {
       const r = this.externalReturn;
       this.externalReturn = null;
       this.seated = false;
-      this.position.set(r.x, r.eyeY, r.z);
-      this.standingEyeY = r.eyeY;
-      this.groundY = r.groundY;
-      this.eyeY = r.eyeY;
+      const s = surfaceAt(r.x, r.z, r.groundY);
+      const gY = s && Math.abs(s.y - r.groundY) <= 2.2 ? s.y : r.groundY;
+      const eyeY = gY + this.standHeight;
+      this.position.set(r.x, eyeY, r.z);
+      this.standingEyeY = eyeY;
+      this.groundY = gY;
+      this.eyeY = eyeY;
       this.yaw = r.yaw;
       this.pitch = r.pitch;
       this.bridgeAmount = 0;
@@ -248,6 +252,7 @@ export class Player {
       this.jumpVel = 0;
       this.crouching = false;
       this.crouchAmount = 0;
+      this.camera.position.set(r.x, eyeY, r.z);
       return;
     }
     this.seated = false;
@@ -287,13 +292,75 @@ export class Player {
     const feet = this.groundY + Math.max(0, this.jumpOffset);
     const head = feet + 1.68 - this.crouchAmount * 0.4;
     for (const c of COLLIDERS) {
+      if (Number.isFinite(c.minY) && head < c.minY) continue;
+      // Allow stepping/jumping cleanly over or onto low obstacles when feet clear maxY
+      if (Number.isFinite(c.maxY) && feet >= c.maxY - 0.06) continue;
+      if (c.circle) {
+        const d = Math.hypot(x - c.x, z - c.z);
+        if (d < c.r + r) return true;
+        continue;
+      }
+      if (c.segment) {
+        // Solid railing / barrier line segment collider (impassable!)
+        const vx = c.x2 - c.x1;
+        const vz = c.z2 - c.z1;
+        const len2 = vx * vx + vz * vz || 1e-6;
+        const t = clamp(((x - c.x1) * vx + (z - c.z1) * vz) / len2, 0, 1);
+        const px = c.x1 + vx * t;
+        const pz = c.z1 + vz * t;
+        if (Math.hypot(x - px, z - pz) < (c.r || 0.12) + r) return true;
+        continue;
+      }
+      if (c.ring) {
+        // Hollow cylindrical wall shell (e.g., lighthouse exterior tower wall) with optional open door arcs
+        const dx = x - c.x;
+        const dz = z - c.z;
+        const d = Math.hypot(dx, dz);
+        if (d > c.innerR - r && d < c.outerR + r) {
+          if (c.doorArcs && c.doorArcs.length) {
+            const ang = Math.atan2(dz, dx);
+            let inDoor = false;
+            for (const arc of c.doorArcs) {
+              if (Number.isFinite(arc.minY) && feet < arc.minY) continue;
+              if (Number.isFinite(arc.maxY) && feet > arc.maxY) continue;
+              let diff = ang - arc.angle;
+              while (diff > Math.PI) diff -= Math.PI * 2;
+              while (diff < -Math.PI) diff += Math.PI * 2;
+              if (Math.abs(diff) <= arc.halfWidth) {
+                inDoor = true;
+                break;
+              }
+            }
+            if (inDoor) continue;
+          }
+          return true;
+        }
+        continue;
+      }
       if (x > c.minX - r && x < c.maxX + r && z > c.minZ - r && z < c.maxZ + r) {
-        if (Number.isFinite(c.minY) && head < c.minY) continue;
-        if (Number.isFinite(c.maxY) && feet > c.maxY) continue;
         return true;
       }
     }
     return false;
+  }
+
+  /** Highest jumpable obstacle top supporting the player at (x, z) if feet are above it. */
+  #obstacleSupportY(x, z, baseGroundY, feetY) {
+    const r = this.radius * 0.65;
+    let top = baseGroundY;
+    for (const c of COLLIDERS) {
+      if (!c.jumpable || !Number.isFinite(c.maxY)) continue;
+      if (c.maxY < baseGroundY - 0.1 || c.maxY > baseGroundY + 1.25) continue;
+      if (feetY < c.maxY - 0.14) continue;
+      if (c.circle) {
+        if (Math.hypot(x - c.x, z - c.z) <= c.r + r && c.maxY > top) top = c.maxY;
+        continue;
+      }
+      if (x > c.minX - r && x < c.maxX + r && z > c.minZ - r && z < c.maxZ + r) {
+        if (c.maxY > top) top = c.maxY;
+      }
+    }
+    return top;
   }
 
   #walkable(x, z) {
@@ -339,7 +406,7 @@ export class Player {
     if (!this.seated) {
       const forward = (this.keys.has('w') || this.keys.has('arrowup') ? 1 : 0) - (this.keys.has('s') || this.keys.has('arrowdown') ? 1 : 0);
       const strafe = (this.keys.has('d') || this.keys.has('arrowright') ? 1 : 0) - (this.keys.has('a') || this.keys.has('arrowleft') ? 1 : 0);
-      const run = this.keys.has('shift') ? 1.75 : 1.0;
+      const run = this.keys.has('shift') ? 2.35 : 1.0;
       if (forward || strafe) {
         const fx = -Math.sin(this.yaw);
         const fz = -Math.cos(this.yaw);
@@ -351,11 +418,11 @@ export class Player {
         moveX /= len;
         moveZ /= len;
         const crouchFactor = 1 - 0.42 * this.crouchAmount;
-        speed = 1.65 * run * crouchFactor;
+        speed = 2.05 * run * crouchFactor;
       }
     }
 
-    const accel = speed > 0 ? 10 : 13;
+    const accel = speed > 0 ? 11 : 14;
     this.velocity.x = damp(this.velocity.x, moveX * speed, accel, dt);
     this.velocity.y = damp(this.velocity.y, moveZ * speed, accel, dt);
 
@@ -364,21 +431,47 @@ export class Player {
       const nz = this.position.z + this.velocity.y * dt;
       let x = this.position.x;
       let z = this.position.z;
+      const maxStepUp = 0.84 + Math.max(0, this.jumpOffset);
+      const maxStepDown = 1.45;
+      const canStep = (s) =>
+        s && s.y - this.groundY <= maxStepUp && this.groundY - s.y <= maxStepDown;
+
       const sx = surfaceAt(nx, z, this.groundY);
-      if (!this.#collides(nx, z) && sx && Math.abs(sx.y - this.groundY) <= 0.76) x = nx;
+      if (!this.#collides(nx, z) && canStep(sx)) x = nx;
       const sz = surfaceAt(x, nz, this.groundY);
-      if (!this.#collides(x, nz) && sz && Math.abs(sz.y - this.groundY) <= 0.76) z = nz;
+      if (!this.#collides(x, nz) && canStep(sz)) z = nz;
+
+      // Smooth tangential slide along curved walls (e.g. lighthouse stairwell) & angled railings
+      if (x === this.position.x && z === this.position.z) {
+        const dx = nx - this.position.x;
+        const dz = nz - this.position.z;
+        for (const angle of [0.55, -0.55, 1.05, -1.05]) {
+          const ca = Math.cos(angle);
+          const sa = Math.sin(angle);
+          const tx = this.position.x + (dx * ca - dz * sa) * 0.72;
+          const tz = this.position.z + (dx * sa + dz * ca) * 0.72;
+          const st = surfaceAt(tx, tz, this.groundY);
+          if (!this.#collides(tx, tz) && canStep(st)) {
+            x = tx;
+            z = tz;
+            break;
+          }
+        }
+      }
       this.position.x = x;
       this.position.z = z;
     }
 
-    // Follow ramps and terraces. On the flat deck this is a no-op; on the rock
-    // stairs it lets the eye height rise with the walking surface.
+    // Follow ramps, uneven cliff terrain, spiral stairs, and jumpable low furniture tops.
     if (!this.seated) {
       const surf = surfaceAt(this.position.x, this.position.z, this.groundY);
       if (surf) {
-        this.groundY = damp(this.groundY, surf.y, 12, dt);
+        const feetY = this.groundY + Math.max(0, this.jumpOffset);
+        const targetY = this.#obstacleSupportY(this.position.x, this.position.z, surf.y, feetY);
+        const followRate = targetY > this.groundY ? 18 : 13;
+        this.groundY = damp(this.groundY, targetY, followRate, dt);
         this.standingEyeY = this.groundY + this.standHeight;
+        this.position.y = this.standingEyeY;
       }
     }
 
@@ -390,23 +483,22 @@ export class Player {
     this.bridgeLift = damp(this.bridgeLift, bt.lift, 4.5, dt);
     this.bridgeRoll = damp(this.bridgeRoll, bt.roll, 3.2, dt);
 
-    // Jump / gravity / crouch. Horizontal movement is still clamped to the
-    // walkable union, so the air wall around the deck and bridge cannot be
-    // jumped through into the sea.
+    // Jump / gravity / crouch. Space clears low obstacles & lighthouse central dais (~1.01 m apex) cleanly
+    // while keeping the player safely inside the walkable bounds.
     this.crouchAmount = damp(this.crouchAmount, this.crouching && !this.seated ? 1 : 0, 10, dt);
     this.justLanded = false;
     if (this.jumpQueued) {
-      if (this.jumpOffset <= 0.002 && !this.seated) {
-        this.jumpVel = 3.15;
-        this.jumpOffset = 0.002;
+      if (this.jumpOffset <= 0.005 && !this.seated) {
+        this.jumpVel = 4.68;
+        this.jumpOffset = 0.005;
       }
       this.jumpQueued = false;
     }
     if (this.jumpOffset > 0 || this.jumpVel !== 0) {
-      this.jumpVel -= 9.5 * dt;
+      this.jumpVel -= 10.8 * dt;
       this.jumpOffset += this.jumpVel * dt;
       if (this.jumpOffset <= 0) {
-        this.landingStrength = clamp(Math.abs(this.jumpVel) / 5, 0.15, 1);
+        this.landingStrength = clamp(Math.abs(this.jumpVel) / 6.2, 0.15, 1);
         this.jumpOffset = 0;
         this.jumpVel = 0;
         this.justLanded = true;

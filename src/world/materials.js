@@ -24,11 +24,25 @@ const tmpColor = new THREE.Color();
 // Shared holder for the asynchronously decoded CC0 rock maps (see
 // util/cc0-textures.js). Until they arrive every rock material samples the
 // procedural fallbacks, so there is never a missing-texture frame.
-const photoRock = { maps: null, sinks: [] };
+const photoRock = { maps: null, sinks: [], requested: false };
+
+function ensurePhotoRockRequested() {
+  if (photoRock.requested) return;
+  photoRock.requested = true;
+  loadCc0RockMaps((maps) => {
+    if (!maps) {
+      console.warn('[materials] CC0 rock maps unavailable, keeping procedural stone.');
+      return;
+    }
+    photoRock.maps = maps;
+    for (const sink of photoRock.sinks) applyPhotoRock(sink.uniforms);
+  });
+}
 
 function subscribePhotoRock(uniforms) {
   photoRock.sinks.push({ uniforms });
   if (photoRock.maps) applyPhotoRock(uniforms);
+  else ensurePhotoRockRequested();
 }
 
 function applyPhotoRock(uniforms) {
@@ -39,15 +53,6 @@ function applyPhotoRock(uniforms) {
   uniforms.uRockAO.value = maps.ao;
   uniforms.uRockHeight.value = maps.height;
 }
-
-loadCc0RockMaps((maps) => {
-  if (!maps) {
-    console.warn('[materials] CC0 rock maps unavailable, keeping procedural stone.');
-    return;
-  }
-  photoRock.maps = maps;
-  for (const sink of photoRock.sinks) applyPhotoRock(sink.uniforms);
-});
 
 
 // One wood texture tile spans 2.5 m of board. The texture repeats per metre of
@@ -319,12 +324,12 @@ function createRockMaterial(t, { distant = false } = {}) {
     uRockMacroScale: { value: 0.022 },
     uRockLichenScale: { value: distant ? 0.05 : 0.09 },
     uRockBump: { value: distant ? 0.022 : 0.042 },
-    uRockTint: { value: new THREE.Color('#bfc5bc') },
+    uRockTint: { value: new THREE.Color(distant ? '#d2dde2' : '#bfc5bc') },
     uMossTint: { value: new THREE.Color('#58683c') },
     uLichenTint: { value: new THREE.Color('#a8ab96') },
-    uWetTint: { value: new THREE.Color('#22302f') },
-    uLichenAmount: { value: distant ? 0.3 : 1.0 },
-    uWetAmount: { value: distant ? 0.55 : 0.95 },
+    uWetTint: { value: new THREE.Color(distant ? '#384b50' : '#22302f') },
+    uLichenAmount: { value: distant ? 0.38 : 1.0 },
+    uWetAmount: { value: distant ? 0.38 : 0.95 },
     uWetTop: { value: -0.6 },
     uWetFade: { value: 3.4 },
     uDetailAmount: { value: distant ? 0.5 : 1.0 },
@@ -579,18 +584,18 @@ export function createMaterials() {
     timber: new THREE.MeshStandardMaterial({
       ...common,
       ...wood('weatheredMap', 'woodRough', { ox: 0.33, oy: 0.84 }),
-      bumpScale: 0.065,
+      bumpScale: 0.068,
       color: '#d6c5ac',
       roughness: 1,
-      envMapIntensity: 0.6,
+      envMapIntensity: 0.74,
     }),
     timberDark: new THREE.MeshStandardMaterial({
       ...common,
       ...wood('weatheredMap', 'woodRough', { ox: 0.62, oy: 0.52 }),
-      bumpScale: 0.07,
+      bumpScale: 0.072,
       color: '#b6a68f',
       roughness: 1,
-      envMapIntensity: 0.58,
+      envMapIntensity: 0.72,
     }),
     furniture: new THREE.MeshStandardMaterial({
       ...common,
@@ -658,35 +663,26 @@ export function createMaterials() {
       side: THREE.DoubleSide,
       envMapIntensity: 1.2,
     }),
-    rope: new THREE.MeshPhysicalMaterial({
+    rope: new THREE.MeshStandardMaterial({
       map: tiled(t.fabricMap, 2.4, 2.4),
       bumpMap: tiled(t.fabricBump, 2.4, 2.4),
       bumpScale: 0.05,
       color: '#94815f',
-      roughness: 1,
+      roughness: 0.94,
       metalness: 0,
-      sheen: 0.4,
-      sheenColor: new THREE.Color('#b7a482'),
-      sheenRoughness: 0.9,
-      envMapIntensity: 0.25,
+      envMapIntensity: 0.28,
     }),
     rock: createRockMaterial(t),
     distantRock: createRockMaterial(t, { distant: true }),
-    moss: new THREE.MeshPhysicalMaterial({
+    moss: new THREE.MeshStandardMaterial({
       vertexColors: true,
       map: tiled(t.mossMap, 1.6, 1.6),
       bumpMap: tiled(t.mossBump, 1.6, 1.6),
       bumpScale: 0.055,
       color: '#93a371',
       metalness: 0,
-      roughness: 1,
-      // Velvety damp fuzz instead of a dark glossy paint: no clearcoat, almost
-      // no reflection, sheen spread very wide.
-      sheen: 0.6,
-      sheenColor: new THREE.Color('#77894f'),
-      sheenRoughness: 1,
-      clearcoat: 0,
-      envMapIntensity: 0.08,
+      roughness: 0.96,
+      envMapIntensity: 0.12,
     }),
     // --- vegetation -----------------------------------------------------
     // Card-cut foliage for the refuge's ferns / ivy / storm flowers plus wet
@@ -780,17 +776,15 @@ export function createMaterials() {
       clearcoatRoughness: 0.82,
       envMapIntensity: 0.35,
     }),
-    fabricDark: new THREE.MeshPhysicalMaterial({
+    fabricDark: new THREE.MeshStandardMaterial({
       map: tiled(t.fabricMap, 0.8, 0.8),
       bumpMap: tiled(t.fabricBump, 0.8, 0.8),
       bumpScale: 0.045,
       roughnessMap: tiled(t.fabricRough, 0.8, 0.8),
       color: '#635142',
-      roughness: 1,
+      roughness: 0.92,
       metalness: 0,
       side: THREE.DoubleSide,
-      sheen: 0.35,
-      sheenColor: new THREE.Color('#8d6554'),
       envMapIntensity: 0.3,
     }),
     blanket: new THREE.MeshStandardMaterial({

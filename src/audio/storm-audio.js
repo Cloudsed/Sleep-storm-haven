@@ -206,6 +206,15 @@ export class StormAudio {
       closeWater: 1.0,
       coveEcho: 0.35,
     };
+    // Chapter XI: Cliff Lighthouse Headland acoustics (100 m sea cliff gale,
+    // expedition rain-fly tent + crackling campfire, modern glass lighthouse).
+    this._headlandAmount = 0;
+    this._headlandProfile = {
+      tent: 0.0,
+      lighthouse: 0.0,
+      fire: 0.0,
+      gale: 0.5,
+    };
 
     // Sleep-grade user soundscape mixer overrides (all neutral at default so
     // the spatial scene mix works out-of-the-box, while letting listeners
@@ -526,6 +535,33 @@ export class StormAudio {
     if (Math.abs(next - this._raftAmount) < 1e-4 && !profChanged) return;
     this._raftAmount = next;
     this._applyEnvironment(0.65);
+  }
+
+  /**
+   * Chapter XI Cliff Lighthouse Headland spatial acoustics:
+   * - tent: taut expedition waterproof rain-fly drumming + close campfire crackle
+   * - lighthouse: panoramic curved storm-glass rain + resonant 115 m lantern tower & gale
+   * - cliff: high-altitude 90 m coastal storm wind + deep distant cliff-bottom surf
+   */
+  setHeadland(amount = 0, profile = null) {
+    const next = clamp01(Number(amount));
+    if (!Number.isFinite(next)) return;
+    let profChanged = false;
+    if (profile && typeof profile === 'object') {
+      const p = this._headlandProfile;
+      for (const k of ['tent', 'lighthouse', 'fire', 'gale']) {
+        if (profile[k] !== undefined && Number.isFinite(Number(profile[k]))) {
+          const v = clamp(Number(profile[k]), 0, 2.0);
+          if (Math.abs(v - p[k]) > 0.01) {
+            p[k] = v;
+            profChanged = true;
+          }
+        }
+      }
+    }
+    if (Math.abs(next - this._headlandAmount) < 1e-4 && !profChanged) return;
+    this._headlandAmount = next;
+    this._applyEnvironment(0.6);
   }
 
   /**
@@ -1744,7 +1780,13 @@ export class StormAudio {
     const burlapAmt = this._burlapOverheadAmount();
     const underDeck = clamp01(this._underDeckAmount);
     const raftAmt = clamp01(this._raftAmount);
-    const canopyRoofMute = clamp01(Math.max(leafActivity, glassAmt, tinAmt, burlapAmt, underDeck, raftAmt));
+    const headAmt = clamp01(this._headlandAmount);
+    const hp = this._headlandProfile;
+    const headTent = headAmt * clamp01(hp.tent);
+    const headLh = headAmt * clamp01(hp.lighthouse);
+    const headFire = headAmt * clamp(hp.fire, 0, 1.6);
+    const headGale = headAmt * clamp(hp.gale, 0, 1.6);
+    const canopyRoofMute = clamp01(Math.max(leafActivity, glassAmt, tinAmt, burlapAmt, underDeck, raftAmt, headTent, headLh));
     const anyCanopy = clamp01(Math.max(canopyRoofMute, bigCanopy, personal));
     const bridgeAmt = clamp01(this._bridgeAmbience);
     const bridgeFlowDuck = clamp01(Math.max(personal, bridgeAmt));
@@ -1814,15 +1856,15 @@ export class StormAudio {
     setGain(n.rainFloorBus, 0.065 * rainBase * (0.72 + 0.28 * storm));
 
     // --- wind: warm coastal body / soft breath / gentle high air ------------
-    const windBase = wind * seaWindMul * (1 - 0.28 * burlapAmt);
+    const windBase = wind * seaWindMul * (1 - 0.28 * burlapAmt) * (1 + 0.36 * headGale);
     setGain(n.windLowGain, 0.36 * windBase * (0.55 + 0.65 * storm));
     setGain(n.windMidGain, 0.20 * windBase * (0.5 + 0.75 * storm));
     const whistleGate = Math.max(0, storm - 0.52) / 0.48;
-    setGain(n.windWhistleGain, 0.032 * windBase * whistleGate * whistleGate);
+    setGain(n.windWhistleGain, 0.032 * windBase * whistleGate * whistleGate * (1 + 0.55 * headGale));
 
     // --- sea: deep oceanic swell / velvety foam -----------------------------
-    // High on the rope bridge, inside the cliff cave, or sheltered high on the
-    // boulder burlap terrace, soften roaring surf & foam so the sea stays quiet.
+    // High on the rope bridge, inside the cliff cave, on the 90–115 m cliff
+    // headland, or sheltered high on the boulder burlap terrace, soften surf.
     const seaBase = sea * seaWindMul;
     const bp = this._burlapProfile;
     const burlapSeaDuck = clamp(bp.seaDuck, 0, 1.2);
@@ -1834,6 +1876,7 @@ export class StormAudio {
         (1 - 0.50 * bridgeFlowDuck) *
         (1 - 0.38 * cave) *
         (1 - 0.30 * underDeck) *
+        (1 - 0.34 * headAmt) *
         clamp(1 - 0.62 * burlapAmt * burlapSeaDuck, 0.15, 1.0)
     );
     setGain(
@@ -1844,6 +1887,7 @@ export class StormAudio {
         (1 - 0.75 * bridgeFlowDuck) *
         (1 - 0.50 * cave) *
         (1 - 0.22 * underDeck) *
+        (1 - 0.46 * headAmt) *
         clamp(1 - 0.72 * burlapAmt * burlapSeaDuck, 0.12, 1.0)
     );
 
@@ -1889,8 +1933,8 @@ export class StormAudio {
     // --- window: closed glass/room detail vs. open outdoor rain ------------
     const insidePresence = Math.pow(clamp01(inside * (1 - cave) * (1 - canopyRoofMute)), 1.35);
     const engagedPresence = this._windowEngaged ? (this._windowOpen ? 0.9 : 0.55) : 0;
-    const winPresence = clamp01(Math.max(insidePresence, engagedPresence));
-    const winOpenState = this._windowOpen ? 1 : 0;
+    const winPresence = clamp01(Math.max(insidePresence, engagedPresence, headLh * 0.92));
+    const winOpenState = headLh > 0.3 ? 0 : (this._windowOpen ? 1 : 0);
     const winClosedState = 1 - 0.82 * winOpenState;
     setGain(n.windowClosedBus, winPresence * winClosedState);
     setGain(n.windowOpenBus, winPresence * winOpenState);
@@ -1910,10 +1954,12 @@ export class StormAudio {
     setGain(n.winOpenWindGain, 0.14 * (0.4 + 0.6 * wind) * (0.65 + 0.35 * storm) * seaWindMul);
     setGain(n.winOpenSeaGain, 0.30 * (0.3 + 0.7 * sea) * (0.55 + 0.45 * storm) * seaWindMul);
 
-    // --- stove / room tone / mast ------------------------------------------
-    setGain(n.fireBus, s.fire > 0.05 ? s.fire * this._fireProximity * fireMul : 0);
-    setGain(n.interiorBus, s.interior);
-    setGain(n.mastBus, s.mast * (0.5 + 0.5 * wind) * seaWindMul);
+    // --- stove / campfire / room tone / mast -------------------------------
+    const baseFire = s.fire > 0.05 ? s.fire * this._fireProximity : 0;
+    const effectiveFire = Math.max(baseFire, headFire * 0.96);
+    setGain(n.fireBus, effectiveFire * fireMul);
+    setGain(n.interiorBus, Math.max(s.interior, headLh * 0.12));
+    setGain(n.mastBus, Math.max(s.mast, headGale * 0.18) * (0.5 + 0.5 * wind) * seaWindMul);
 
     // --- natural refuge: banana/palm leaf roof, candle, bamboo/clay detail -
     const tarpRoof = this._overheadType === 'tarp';
@@ -2104,7 +2150,7 @@ export class StormAudio {
 
   async _generatePcmSet(sr, onProgress = null) {
     const p = { sampleRate: sr };
-    const total = 10;
+    const total = 11;
     let step = 0;
     const tick = async () => {
       step++;
@@ -2151,6 +2197,9 @@ export class StormAudio {
     if (this._disposed) return null;
 
     p.seaRain = this._makeSeaRainPcm(sr, 12, 0x6a9d2c4f);
+    await tick();
+    if (this._disposed) return null;
+
     p.shoreWaterRain = this._makeShoreWaterRainPcm(sr, 12, 0x51c84e93);
     await tick();
     if (this._disposed) return null;

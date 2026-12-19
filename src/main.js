@@ -28,6 +28,7 @@ import {
   BURLAP_CANOPY,
   REFUGE_RAFT_COVE,
   BEACH_COVE,
+  HEADLAND,
   WINDOWS,
   STOVE_LIGHT,
   surfaceAt,
@@ -82,6 +83,7 @@ let insideAudioAmt = -1;
 let caveAudioAmt = -1;
 let underDeckAudioAmt = -1;
 let raftAudioAmt = -1;
+let headlandAudioKey = '';
 let canopyAudioAmt = -1;
 let overheadAudioKey = '';
 let dimMode = false;
@@ -208,6 +210,25 @@ function computeRainExposure(x, y, z) {
   if (y < 5.5 && x > 15.55 && x < 21.0 && z > 4.8 && z < 9.65) {
     return 0;
   }
+  // 11) Chapter XI: Expedition rain-fly storm tent directly beneath the lighthouse.
+  if (
+    y >= HEADLAND.tent.floorY - 0.5 &&
+    y < HEADLAND.tent.ridgeY + 0.12 &&
+    x > HEADLAND.tent.minX - 0.08 &&
+    x < HEADLAND.tent.maxX + 0.08 &&
+    z > HEADLAND.tent.minZ - 0.08 &&
+    z < HEADLAND.tent.maxZ + 0.08
+  ) {
+    return 0;
+  }
+  // 12) Chapter XI: Modern lighthouse interior cylindrical stairwell & glass lantern gallery.
+  if (
+    y >= HEADLAND.lighthouse.plinthY - 0.4 &&
+    y < HEADLAND.lighthouse.galleryY + HEADLAND.lighthouse.lanternHeight + 0.2 &&
+    Math.hypot(x - HEADLAND.lighthouse.x, z - HEADLAND.lighthouse.z) < HEADLAND.lighthouse.catwalkInnerR - 0.04
+  ) {
+    return 0;
+  }
   return 1;
 }
 
@@ -270,11 +291,32 @@ function frame(now) {
   const helpOpen = !!ui?.helpOpen;
   const mixerOpen = !!ui?.mixerOpen;
   player.enabled = started && !transitioning && !helpOpen && !mixerOpen && !intro.active;
-  if (world?.bridge) {
-    bridgeSample = world.bridge.sample(player.position.x, player.position.z);
+  if (world?.bridge || world?.skyBridge || world?.headland) {
+    const b1 = world.bridge ? world.bridge.sample(player.position.x, player.position.z) : { on: false, amount: 0, fade: 0, lift: 0, roll: 0 };
+    const b2 = world.skyBridge
+      ? world.skyBridge.sampleBridge(player.position.x, player.position.z)
+      : world.headland
+        ? world.headland.sampleBridge(player.position.x, player.position.z)
+        : { on: false, amount: 0, fade: 0, lift: 0, roll: 0 };
+    bridgeSample = b2.on ? b2 : b1;
     // sample.fade is the 0..1 camera weight (peaks on the span); sample.amount is
     // progress along the bridge, used for footsteps/audio.
     player.setBridgeState({ amount: bridgeSample.fade ?? 0, lift: bridgeSample.lift, roll: bridgeSample.roll * 1.35 });
+  }
+  // Zone-Partitioned Streaming Trigger #1: stepping onto the ascending sky ladder
+  // smoothly escalates background streaming to 'climb' pace (still zero-freeze!).
+  if (
+    started &&
+    world &&
+    !world.headlandLoaded &&
+    player.position.x < -7.0 &&
+    player.groundY >= UPPER_DECK_Y - 1.5
+  ) {
+    if (!world.headlandLoading) {
+      world.ensureHeadlandLoaded({ camera, pace: 'climb' }).catch(() => {});
+    } else {
+      world.setHeadlandPace('climb');
+    }
   }
   player.update(dt, { time: elapsed, storm: activeScene.weather.storm });
   if (!player.seated && currentSitSpot) {
@@ -351,7 +393,49 @@ function frame(now) {
       player.position.z > 2.7 &&
       player.position.z < 5.85 &&
       Math.abs(player.groundY - (world.refuge?.anchors?.caveCenter?.y ?? 9.35)) < 0.6;
-    const insideTarget = inHutForAudio ? 1 : inCaveForAudio ? 0.62 : 0;
+    // Chapter XI: Cliff Lighthouse Headland spatial audio zones (storm tent + fire, lighthouse glass, sheer cliff)
+    const onHeadlandZone = player.position.x < -122 && player.groundY > 74;
+    const inHeadlandTent =
+      onHeadlandZone &&
+      player.position.x > HEADLAND.tent.minX - 0.35 &&
+      player.position.x < HEADLAND.tent.maxX + 0.35 &&
+      player.position.z > HEADLAND.tent.minZ - 0.35 &&
+      player.position.z < HEADLAND.tent.maxZ + 0.35 &&
+      Math.abs(player.groundY - HEADLAND.tent.floorY) < 1.5;
+    const distLh = Math.hypot(player.position.x - HEADLAND.lighthouse.x, player.position.z - HEADLAND.lighthouse.z);
+    const inLighthouseInterior =
+      onHeadlandZone &&
+      player.groundY >= HEADLAND.lighthouse.plinthY - 0.4 &&
+      distLh < HEADLAND.lighthouse.catwalkInnerR - 0.04;
+    const inLighthouseGallery =
+      inLighthouseInterior && player.groundY >= HEADLAND.lighthouse.galleryY - 1.2;
+    const distTentFire = Math.hypot(
+      player.position.x - HEADLAND.tent.firePos[0],
+      player.position.z - HEADLAND.tent.firePos[2]
+    );
+    const tentFireProx = onHeadlandZone && Math.abs(player.groundY - HEADLAND.tent.floorY) < 3.0
+      ? clamp(1 - (distTentFire - 1.8) / 8.5, 0, 1)
+      : 0;
+    const hlProfile = !onHeadlandZone
+      ? { amt: 0, tent: 0, lh: 0, fire: 0, gale: 0 }
+      : inHeadlandTent
+        ? { amt: 1, tent: 1, lh: 0, fire: 1.12, gale: 0.52 }
+        : inLighthouseGallery
+          ? { amt: 1, tent: 0, lh: 1, fire: 0, gale: 0.92 }
+          : inLighthouseInterior
+            ? { amt: 1, tent: 0, lh: 0.85, fire: 0, gale: 0.45 }
+            : { amt: 1, tent: 0, lh: 0, fire: tentFireProx * 0.85, gale: 1.15 };
+    const nextHlKey = `${hlProfile.amt}:${hlProfile.tent}:${hlProfile.lh}:${hlProfile.fire.toFixed(1)}:${hlProfile.gale.toFixed(1)}`;
+    if (nextHlKey !== headlandAudioKey) {
+      headlandAudioKey = nextHlKey;
+      audio.setHeadland?.(hlProfile.amt, {
+        tent: hlProfile.tent,
+        lighthouse: hlProfile.lh,
+        fire: hlProfile.fire,
+        gale: hlProfile.gale,
+      });
+    }
+    const insideTarget = inHutForAudio ? 1 : inCaveForAudio ? 0.62 : inLighthouseInterior ? (inLighthouseGallery ? 0.42 : 0.72) : 0;
     if (Math.abs(insideTarget - insideAudioAmt) > 0.02) {
       insideAudioAmt = insideTarget;
       audio.setInside?.(insideTarget);
@@ -472,17 +556,21 @@ function frame(now) {
       Math.abs(player.groundY - (world.refuge?.anchors?.midCenter?.y ?? 9.35)) < 0.6;
     const overheadKey = player.seated && currentSitSpot?.id === 'caveSeat'
       ? 'none'
-      : onBurlapSeat || underBurlapCanopy
-        ? 'burlap:1'
-        : (player.seated && currentSitSpot?.id === 'glassSeat') || underGlassRoof
+      : inHeadlandTent
+        ? 'tarp:1'
+        : inLighthouseGallery
           ? 'glass:1'
-          : (player.seated && currentSitSpot?.id === 'tinSeat') || underTinRoof
-            ? 'tin:1'
-            : underLowerLeaves
-              ? 'leaf:1'
-              : underMidAwning
-                ? 'leaf:0.72'
-                : 'none';
+          : onBurlapSeat || underBurlapCanopy
+            ? 'burlap:1'
+            : (player.seated && currentSitSpot?.id === 'glassSeat') || underGlassRoof
+              ? 'glass:1'
+              : (player.seated && currentSitSpot?.id === 'tinSeat') || underTinRoof
+                ? 'tin:1'
+                : underLowerLeaves
+                  ? 'leaf:1'
+                  : underMidAwning
+                    ? 'leaf:0.72'
+                    : 'none';
     if (overheadKey !== overheadAudioKey) {
       overheadAudioKey = overheadKey;
       const [type, amount] = overheadKey.split(':');
@@ -531,7 +619,15 @@ function frame(now) {
     flashTarget.updateMatrixWorld();
   }
 
-  if (camera.position.x > 10.2 && camera.position.y < 5.4 && world?.lampAnchors?.raft) {
+  if (camera.position.x < -118 && camera.position.y > 70 && world?.lampAnchors?.tentFire) {
+    if (camera.position.y > 106) {
+      rain.setLampPosition(world.lampAnchors.lighthouseTop);
+      rain.setSecondaryLampPosition?.(world.lampAnchors.tentFire);
+    } else {
+      rain.setLampPosition(world.lampAnchors.tentFire);
+      rain.setSecondaryLampPosition?.(world.lampAnchors.tentLamp);
+    }
+  } else if (camera.position.x > 10.2 && camera.position.y < 5.4 && world?.lampAnchors?.raft) {
     rain.setLampPosition(world.lampAnchors.raft);
     rain.setSecondaryLampPosition?.(world.lampAnchors.refugeShore);
   } else if (camera.position.y < 5.4 && world?.lampAnchors?.coveEave) {
@@ -776,11 +872,13 @@ function applyScene(def, { silent = true } = {}) {
 
   underDeckAudioAmt = -1;
   raftAudioAmt = -1;
+  headlandAudioKey = '';
   overheadAudioKey = '';
   if (audio) {
     audio.setScene(def.audio);
     audio.setUnderDeck?.(def.id === 'underdeck' ? 1 : 0);
     audio.setRaft?.(def.id === 'raft' ? 1 : 0);
+    audio.setHeadland?.(def.id === 'headland' ? 1 : 0, { tent: 1, lighthouse: 0, fire: 1.12, gale: 0.52 });
     if (def.id === 'burlap') {
       overheadAudioKey = 'burlap:1';
       audio.setOverhead?.({ type: 'burlap', amount: 1 });
@@ -947,21 +1045,58 @@ function changeScene(id) {
   if (ui.helpOpen) ui.closeHelp();
   transitioning = true;
   ui.hideTitle();
+  const needsHeadlandLoad = def.id === 'headland' && world && !world.headlandLoaded;
   const fadeEl = document.getElementById('fade');
-  fadeEl.style.transition = 'opacity 560ms ease-in';
-  fadeEl.classList.add('is-on');
-  setTimeout(() => {
+  const veilEl = document.getElementById('zone-veil');
+  const veilStatus = document.getElementById('zone-veil-status');
+
+  if (needsHeadlandLoad && veilEl) {
+    // Artistic AAA Storm-Mist Interlude Veil: living CSS mist + rain streaks keep gliding
+    // on the compositor thread so the transition feels atmospheric and alive, NEVER frozen!
+    if (veilStatus) veilStatus.textContent = '远处百米峭壁与灯塔光束正在雨幕中浮现…';
+    veilEl.classList.add('is-on');
+  } else {
+    fadeEl.style.transition = 'opacity 560ms ease-in';
+    fadeEl.classList.add('is-on');
+  }
+
+  setTimeout(async () => {
+    if (needsHeadlandLoad) {
+      const prevPaused = renderPaused;
+      renderPaused = true;
+      try {
+        await world.ensureHeadlandLoaded({
+          camera,
+          pace: 'urgent',
+          onStatus: (msg) => {
+            if (veilStatus) veilStatus.textContent = `${msg}…`;
+          },
+        });
+      } catch (_) {
+        /* non-fatal */
+      } finally {
+        renderPaused = prevPaused;
+        if (!renderPaused && !rafId) {
+          frame.last = performance.now();
+          rafId = requestAnimationFrame(frame);
+        }
+      }
+    }
     applyScene(def, { silent: false });
     player.enabled = true;
     const out = () => {
-      fadeEl.style.transition = 'opacity 900ms ease-out';
-      fadeEl.classList.remove('is-on');
+      if (needsHeadlandLoad && veilEl) {
+        veilEl.classList.remove('is-on');
+      } else {
+        fadeEl.style.transition = 'opacity 900ms ease-out';
+        fadeEl.classList.remove('is-on');
+      }
       setTimeout(() => {
         transitioning = false;
       }, 650);
     };
-    setTimeout(out, 260);
-  }, 620);
+    setTimeout(out, needsHeadlandLoad ? 320 : 260);
+  }, needsHeadlandLoad ? 560 : 620);
 }
 
 // ---------------------------------------------------------------------------
@@ -1221,6 +1356,18 @@ function chooseRefugeAction() {
     }
   }
 
+  // Interactive Marine Beacon Power Switch Console on the Lighthouse Observatory central pedestal
+  if (HEADLAND.lighthouse?.beaconSwitchPos && Math.abs(player.groundY - HEADLAND.lighthouse.galleryY) < 1.1) {
+    const [bx, by, bz] = HEADLAND.lighthouse.beaconSwitchPos;
+    if (player.distanceTo(bx, bz) <= 2.65) {
+      candidates.push({
+        kind: 'beaconSwitch',
+        ref: { id: 'lighthouseBeaconSwitch' },
+        point: new THREE.Vector3(bx, by, bz),
+      });
+    }
+  }
+
   if (world.movableStools && !carriedStool) {
     for (const g of world.movableStools) {
       if (!g.visible || !propLevelOk(g)) continue;
@@ -1354,7 +1501,8 @@ function interact() {
   } else {
     const act = chooseRefugeAction();
     if (act) {
-      if (act.kind === 'sit') sitAtRefuge(act.ref);
+      if (act.kind === 'beaconSwitch') toggleLighthouseBeacon();
+      else if (act.kind === 'sit') sitAtRefuge(act.ref);
       else if (act.kind === 'stool') pickUpStool(act.ref);
       else useLooseProp(act.ref);
       return;
@@ -1364,8 +1512,27 @@ function interact() {
   }
 }
 
+function toggleLighthouseBeacon() {
+  if (!started || !world) return;
+  const on = world.toggleLighthouseBeacon();
+  if (audio?.ready) audio.lampSwitch?.(on);
+  player?.addShake?.(0.006);
+  ui.toast(on ? '灯塔探照灯已开启，光束重新划破雨夜。' : '灯塔探照灯已关闭，观雨台归于静谧。', 2100);
+  displayedPrompt = null;
+}
+
 function toggleLamp() {
   if (!started || !world) return;
+  // When inside the lighthouse observatory (or seated there), L directly toggles the lighthouse beacon!
+  const inGallery =
+    currentSitSpot?.id === 'lighthouseGallerySeat' ||
+    (player &&
+      Math.hypot(player.position.x - HEADLAND.lighthouse.x, player.position.z - HEADLAND.lighthouse.z) < 6.2 &&
+      player.groundY > HEADLAND.lighthouse.galleryY - 1.2);
+  if (inGallery) {
+    toggleLighthouseBeacon();
+    return;
+  }
   const on = world.toggleLamp();
   if (audio?.ready) audio.lampSwitch?.(on);
   ui.toast(on ? '灯亮了' : '灯熄了。只剩风和海。', 1900);
@@ -1436,12 +1603,18 @@ function updatePrompt(now) {
       currentSitSpot?.id === 'refugeCoveSeat' ||
       currentSitSpot?.id === 'raftSeaSeat' ||
       currentSitSpot?.id === 'raftCabinSeat';
-    text = onUpper
-      ? `<kbd>E</kbd> 起身 · <kbd>G</kbd> ${world.personalUmbrellaOpen ? '收小伞' : '撑小伞'}`
-      : `<kbd>E</kbd> 起身 · <kbd>U</kbd> ${world.umbrellaOpen ? '收大伞' : '撑大伞'} · <kbd>G</kbd> ${world.personalUmbrellaOpen ? '收小伞' : '撑小伞'}`;
+    if (currentSitSpot?.id === 'lighthouseGallerySeat') {
+      text = `<kbd>E</kbd> 起身 · <kbd>L</kbd> ${world.lighthouseBeaconOn ? '关闭灯塔探照灯' : '开启灯塔探照灯'}`;
+    } else {
+      text = onUpper
+        ? `<kbd>E</kbd> 起身 · <kbd>G</kbd> ${world.personalUmbrellaOpen ? '收小伞' : '撑小伞'}`
+        : `<kbd>E</kbd> 起身 · <kbd>U</kbd> ${world.umbrellaOpen ? '收大伞' : '撑大伞'} · <kbd>G</kbd> ${world.personalUmbrellaOpen ? '收小伞' : '撑小伞'}`;
+    }
   } else {
     const act = chooseRefugeAction();
-    if (act?.kind === 'stool') {
+    if (act?.kind === 'beaconSwitch') {
+      text = `<kbd>E</kbd> ${world.lighthouseBeaconOn ? '关闭灯塔探照灯' : '开启灯塔探照灯'}`;
+    } else if (act?.kind === 'stool') {
       text = '<kbd>E</kbd> 搬起木凳';
     } else if (act?.kind === 'sit') {
       text = `<kbd>E</kbd> 坐在${act.ref.name} · <kbd>G</kbd> ${world.personalUmbrellaOpen ? '收小伞' : '撑小伞'}`;
@@ -1537,6 +1710,15 @@ function start() {
     ui.showTitle(activeScene, 5200);
     scheduleSceneEvents(activeScene, sceneToken);
   }
+  // AAA Invisible Background Micro-Streaming: 3.5 s after entering the lower islands,
+  // quietly trickle-build & pre-compile the 100 m Cliff Lighthouse Headland in tiny
+  // <=12ms idle slices so walking onto the sky ladder or jumping to Chapter XI feels
+  // completely instantaneous and silky smooth!
+  setTimeout(() => {
+    if (started && world && !world.headlandLoaded && !world.headlandLoading) {
+      world.ensureHeadlandLoaded({ camera, pace: 'idle' }).catch(() => {});
+    }
+  }, 3500);
 }
 
 function setHelpOpen(open) {
@@ -1677,6 +1859,10 @@ function bindGlobalInput() {
       const id = SCENE_ORDER[idx];
       if (id) changeScene(id);
     }
+    if (k === '-') {
+      const id = SCENE_ORDER[10];
+      if (id) changeScene(id);
+    }
   });
 
   // Pointer lock state is only used to know whether to re-request it.
@@ -1769,6 +1955,8 @@ function fatal(message) {
 
 function yieldPaint() {
   if (autostart) return Promise.resolve();
+  // Single rAF + macrotask yields cleanly to the browser paint compositor
+  // without burning extra idle frames between fast boot stages.
   return new Promise((resolve) =>
     requestAnimationFrame(() => setTimeout(resolve, 0))
   );
@@ -1788,6 +1976,12 @@ async function boot() {
       onToggleDim: toggleDimMode,
     });
     ui.syncMixerValues(audio.getMixer());
+
+    // Priority #1: Paint the title screen & live progress bar cleanly FIRST
+    // before touching WebGL, textures, geometry, or audio!
+    ui.setProgress(0.03, '正在唤醒孤屿雨夜');
+    await yieldPaint();
+
     ui.setProgress(0.06, '正在点亮画布');
     await yieldPaint();
 
@@ -1810,10 +2004,12 @@ async function boot() {
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.domElement.setAttribute('tabindex', '0');
     app.appendChild(renderer.domElement);
+    ui.setProgress(0.10, '正在绘制雨夜材质');
+    await yieldPaint();
 
     scene = new THREE.Scene();
     scene.fog = new THREE.FogExp2('#09131b', 0.0046);
-    camera = new THREE.PerspectiveCamera(66, innerWidth / innerHeight, 0.065, 2000);
+    camera = new THREE.PerspectiveCamera(66, innerWidth / innerHeight, 0.065, 4500);
     // Camera children are used for the held flashlight. Keeping the camera in
     // the scene graph lets the spot target and the first-person body render.
     scene.add(camera);
@@ -1883,22 +2079,29 @@ async function boot() {
     camera.add(flashBeam);
 
     if (!autostart) {
-      ui.setProgress(0.10, '正在绘制雨夜材质');
-      await yieldPaint();
       await preloadTextures((p) => {
-        ui.setProgress(0.10 + p * 0.28, '正在绘制雨夜材质');
+        ui.setProgress(0.10 + p * 0.24, '正在绘制雨夜材质');
       });
     }
 
-    ui.setProgress(0.40, '正在构筑孤屿与木屋');
-    await yieldPaint();
+    world = new World(scene, renderer, { deferred: !autostart, includeHeadland: initialId === 'headland' });
+    if (!autostart) {
+      await world.buildAsync({
+        includeHeadland: initialId === 'headland',
+        yieldStep: yieldPaint,
+        onProgress: (p, label) => {
+          ui.setProgress(0.34 + p * 0.30, label || '正在构筑孤屿与木屋');
+        },
+      });
+    }
 
-    world = new World(scene, renderer);
-    ui.setProgress(0.50, '正在铺开海面与雨幕');
+    ui.setProgress(0.66, '正在铺开夜空与海面');
     await yieldPaint();
-
     sky = new StormSky(scene);
     ocean = new StormOcean(scene);
+
+    ui.setProgress(0.71, '正在落下暴雨与海雾');
+    await yieldPaint();
     rain = new StormRain(scene);
     spray = new SeaSpray(scene);
     leviathan = new Leviathan(scene);
@@ -1915,28 +2118,108 @@ async function boot() {
     player.enabled = false;
     post = new PostFX(renderer, scene, camera);
 
-    ui.setProgress(0.58, '正在预热光影与着色器');
+    ui.setProgress(0.76, '正在预热光影与着色器');
     await yieldPaint();
 
     world.personalUmbrella.prewarm?.(renderer, scene, camera);
     bindGlobalInput();
     applyScene(activeScene, { silent: true });
+    world.syncLightPool?.(camera);
     resize();
     ui.updateScene(activeScene);
 
-    // Warm up GPU shaders, textures, and shadow maps behind the title screen —
-    // including one silent wide-angle render from the intro approach vantage so
-    // clicking "推门而入" triggers zero first-frame GPU stalls.
+    // Time-sliced parallel shader warmup + concurrent audio PCM prewarm:
+    // ANGLE compiles shaders on background GPU threads while JS bakes audio
+    // buffers on CPU, keeping the progress bar gliding smoothly at ~60fps!
+    let audioPrewarmDone = false;
     try {
-      renderer.compile(scene, camera);
-      const savedPos = camera.position.clone();
-      const savedQuat = camera.quaternion.clone();
-      camera.position.set(-19.5, 3.4, 26);
-      camera.lookAt(0, 10.9, 0);
-      post.render(0.016);
-      camera.position.copy(savedPos);
-      camera.quaternion.copy(savedQuat);
-      post.render(0.016);
+      if (!autostart) {
+        const seenVariants = new Set();
+        const compileQueue = [];
+        scene.traverseVisible((obj) => {
+          if (!obj.material || obj.isLight) return;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          let needsCompile = false;
+          for (const m of mats) {
+            if (!m) continue;
+            const customKey = typeof m.customProgramCacheKey === 'function' ? m.customProgramCacheKey() : '';
+            const key = [
+              m.type,
+              customKey,
+              m.map ? 1 : 0,
+              m.bumpMap ? 1 : 0,
+              m.roughnessMap ? 1 : 0,
+              m.vertexColors ? 1 : 0,
+              m.transparent ? 1 : 0,
+              m.alphaTest > 0 ? 1 : 0,
+              m.side ?? 0,
+              m.fog === false ? 0 : 1,
+              obj.isInstancedMesh ? 1 : 0,
+              obj.isPoints ? 1 : 0,
+              obj.isSprite ? 1 : 0,
+              obj.receiveShadow ? 1 : 0,
+            ].join('|');
+            if (!seenVariants.has(key)) {
+              seenVariants.add(key);
+              needsCompile = true;
+            }
+          }
+          if (needsCompile) compileQueue.push(obj);
+        });
+
+        let shaderFrac = 0;
+        let audioFrac = 0;
+        let lastUiPct = 0.76;
+        const updateCombinedProgress = () => {
+          const pct = Math.max(lastUiPct, 0.76 + (shaderFrac * 0.68 + audioFrac * 0.32) * 0.21);
+          lastUiPct = pct;
+          const label = shaderFrac < 1 ? '正在预热光影与着色器' : '正在编织雨声与潮汐';
+          ui.setProgress(pct, label);
+        };
+
+        // Start procedural audio baking concurrently while GPU compiles shaders!
+        const audioTask = audio.prewarm({
+          sampleRate: 48000,
+          onProgress: (p) => {
+            audioFrac = p;
+            updateCombinedProgress();
+          },
+        });
+
+        const totalQ = Math.max(1, compileQueue.length);
+        if (typeof renderer.compileAsync === 'function') {
+          // Concurrent sliding window keeps ANGLE's background shader compiler pool
+          // fully saturated while updating the live progress bar smoothly at 60fps!
+          const CONCURRENCY = 12;
+          let nextIdx = 0;
+          let completed = 0;
+          const worker = async () => {
+            while (nextIdx < compileQueue.length) {
+              const obj = compileQueue[nextIdx++];
+              await renderer.compileAsync(obj, camera, scene);
+              completed++;
+              shaderFrac = completed / totalQ;
+              updateCombinedProgress();
+            }
+          };
+          const workers = [];
+          for (let w = 0; w < Math.min(CONCURRENCY, compileQueue.length); w++) {
+            workers.push(worker());
+          }
+          await Promise.all(workers);
+        } else {
+          for (let i = 0; i < compileQueue.length; i++) {
+            renderer.compile(compileQueue[i], camera, scene);
+            shaderFrac = (i + 1) / totalQ;
+            updateCombinedProgress();
+            if (i % 4 === 3) await yieldPaint();
+          }
+        }
+        await audioTask;
+        audioPrewarmDone = true;
+      } else {
+        renderer.compile(scene, camera);
+      }
     } catch (_) {
       /* compile hints are not fatal */
     }
@@ -1967,6 +2250,9 @@ async function boot() {
         else applyScene(getScene(id), { silent: true });
       },
       applySceneNow: (id) => {
+        if (id === 'headland' && world && !world.headlandLoaded) {
+          world.loadHeadlandSync();
+        }
         transitioning = false;
         const fadeEl = document.getElementById('fade');
         if (fadeEl) fadeEl.classList.remove('is-on');
@@ -1975,6 +2261,10 @@ async function boot() {
         ui.hideTitle();
         return activeScene.id;
       },
+      get headlandLoaded() {
+        return !!world?.headlandLoaded;
+      },
+      ensureHeadlandLoaded: () => world?.ensureHeadlandLoaded?.({ camera, pace: 'urgent' }),
       strike: (strength = 1) => lightning.strike(strength),
       sit: sitDown,
       sitSpot: (id) => {
@@ -2045,22 +2335,32 @@ async function boot() {
       },
     };
 
-    if (!renderPaused && !rafId) rafId = requestAnimationFrame(frame);
-
     if (autostart) {
+      if (!renderPaused && !rafId) rafId = requestAnimationFrame(frame);
       ui.setReady();
       audio.prewarm({ sampleRate: 48000 }).catch(() => {});
     } else {
-      // Pre-bake all procedural rain / ocean / leaf / reverb audio PCM buffers
-      // while the title screen is showing so clicking "推门而入" is instant.
-      ui.setProgress(0.72, '正在编织雨声与潮汐');
+      if (!audioPrewarmDone) {
+        ui.setProgress(0.84, '正在编织雨声与潮汐');
+        await yieldPaint();
+        await audio.prewarm({
+          sampleRate: 48000,
+          onProgress: (p) => {
+            ui.setProgress(0.84 + p * 0.12, '正在编织雨声与潮汐');
+          },
+        });
+      }
+      ui.setProgress(0.97, '正在点亮雨夜第一帧');
       await yieldPaint();
-      await audio.prewarm({
-        sampleRate: 48000,
-        onProgress: (p) => {
-          ui.setProgress(0.72 + p * 0.28, p < 0.99 ? '正在编织雨声与潮汐' : '雨已经落下 · 可推门而入');
-        },
-      });
+      try {
+        world.syncLightPool?.(camera);
+        post.render(0.016);
+      } catch (_) {
+        /* non-fatal */
+      }
+      ui.setProgress(1.0, '雨已经落下 · 可推门而入');
+      await yieldPaint();
+      if (!renderPaused && !rafId) rafId = requestAnimationFrame(frame);
       ui.setReady();
     }
   } catch (err) {

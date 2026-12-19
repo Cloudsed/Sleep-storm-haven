@@ -112,9 +112,10 @@ function strut(a, b, radius, color = '#ffffff', segments = 6, variation = 0.04, 
   return g;
 }
 
-/** A flat-ish irregular stone built from a low-detail icosahedron. */
+/** A sculpted stratified coastal basalt boulder built from a welded icosahedron. */
 function stoneBlob({ detail = 2, sx = 1, sy = 1, sz = 1, seed = 1, jag = 1, x = 0, y = 0, z = 0, ry = 0, rz = 0, color = '#8a8a82', moss = 0, wet = 0 }) {
-  let geo = new THREE.IcosahedronGeometry(1, detail);
+  const useDetail = (sx > 2.0 || sy > 2.0 || sz > 2.0) ? Math.max(detail, 3) : detail;
+  let geo = new THREE.IcosahedronGeometry(1, useDetail);
   geo.deleteAttribute('uv');
   geo.deleteAttribute('normal');
   const pos = geo.getAttribute('position');
@@ -122,9 +123,11 @@ function stoneBlob({ detail = 2, sx = 1, sy = 1, sz = 1, seed = 1, jag = 1, x = 
   const v = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
     v.fromBufferAttribute(pos, i).normalize();
-    const n1 = fbm2(v.x * 2.3 + seed, v.z * 2.1 - v.y * 1.7, 4);
+    const n1 = fbm2(v.x * 2.4 + seed, v.z * 2.2 - v.y * 1.8, 4);
     const n2 = Math.sin(v.x * 6.8 + seed * 2.3) * Math.sin(v.z * 5.9 - v.y * 3.1) * 0.5 + 0.5;
-    const radial = 1 + (n1 - 0.5) * 0.62 + (n2 - 0.5) * 0.2 * jag;
+    const strata = Math.sin(v.y * 11.0 + n1 * 3.4 + seed) * 0.065;
+    const ridge = (1 - Math.abs(Math.sin(v.x * 4.5 - v.z * 4.2 + seed))) * 0.08 * jag;
+    const radial = 1 + (n1 - 0.5) * 0.60 + (n2 - 0.5) * 0.22 * jag + strata + ridge;
     pos.setXYZ(i, v.x * sx * radial, v.y * sy * radial, v.z * sz * radial);
   }
   // Weld first so the rock reads as one weathered mass instead of facets.
@@ -1430,18 +1433,86 @@ function createRefugeMaterials(shared = {}) {
   const T = getRefugeTextures();
   const M = {};
 
-  M.rock =
-    shared.rock ||
-    new THREE.MeshStandardMaterial({
-      vertexColors: true,
-      map: tiled(T.rockMap, 0.5, 0.5),
-      bumpMap: tiled(T.rockDetail, 0.5, 0.5),
-      bumpScale: 0.06,
-      color: '#b9bab0',
-      roughness: 1,
-      metalness: 0,
-      envMapIntensity: 0.6,
-    });
+  const rockBase = shared.rock
+    ? shared.rock.clone()
+    : new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        map: tiled(T.rockMap, 0.5, 0.5),
+        bumpMap: tiled(T.rockDetail, 0.5, 0.5),
+        bumpScale: 0.12,
+        color: '#b9bab0',
+        roughness: 0.72,
+        metalness: 0.06,
+        envMapIntensity: 0.75,
+      });
+  rockBase.color = new THREE.Color('#6b747a');
+  rockBase.roughness = 0.68;
+  rockBase.metalness = 0.08;
+  rockBase.bumpScale = 0.24;
+  rockBase.envMapIntensity = 0.72;
+  // Screen-space dFdx/dFdy wet stratified basalt micro-normal perturbation + rain-slicked granite sheen!
+  rockBase.customProgramCacheKey = () => 'refuge_wet_basalt_cliff_v2';
+  rockBase.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRefRockWPos;\nvarying vec3 vRefRockWNorm;')
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+        vec4 _rw = modelMatrix * vec4(transformed, 1.0);
+        vRefRockWPos = _rw.xyz;
+        vRefRockWNorm = normalize(mat3(modelMatrix) * objectNormal);`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vRefRockWPos;
+        varying vec3 vRefRockWNorm;
+        float _rfHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float _rfNoise(vec2 p) {
+          vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(_rfHash(i), _rfHash(i + vec2(1.0, 0.0)), f.x),
+                     mix(_rfHash(i + vec2(0.0, 1.0)), _rfHash(i + vec2(1.0, 1.0)), f.x), f.y);
+        }
+        float _rfRockH(vec3 pw) {
+          vec2 uv = vec2(pw.x * 0.48 + pw.z * 0.48, pw.y * 0.92);
+          float n1 = _rfNoise(uv);
+          float n2 = _rfNoise(uv * 2.8 + vec2(4.1, 2.3));
+          float n3 = _rfNoise(uv * 7.2 + vec2(1.7, 5.9));
+          float shelf = 1.0 - abs(sin(pw.y * 2.15 + n1 * 3.4));
+          float crack = 1.0 - abs(sin((pw.x - pw.z) * 1.35 + n2 * 2.8));
+          return shelf * shelf * 0.52 + crack * crack * 0.34 + n3 * 0.22;
+        }`
+      )
+      .replace(
+        '#include <fog_fragment>',
+        `{
+          vec3 vDir = normalize(cameraPosition - vRefRockWPos);
+          vec3 bN = normalize(vRefRockWNorm);
+          float rH = _rfRockH(vRefRockWPos);
+          vec3 dPx = dFdx(vRefRockWPos);
+          vec3 dPy = dFdy(vRefRockWPos);
+          vec3 r1 = cross(dPy, bN);
+          vec3 r2 = cross(bN, dPx);
+          float det = dot(dPx, r1);
+          vec3 nPert = normalize(abs(det) * bN - sign(det) * (dFdx(rH) * r1 + dFdy(rH) * r2) * 2.15);
+
+          float steep = clamp(1.0 - bN.y, 0.0, 1.0);
+          // Deep wet coastal basalt fissures & rain-darkened strata crevices (crisp sculpted detail!)
+          float creviceAO = 0.34 + 0.84 * rH;
+          gl_FragColor.rgb *= mix(1.0, creviceAO, 0.58 + 0.40 * steep);
+
+          vec3 skyL = normalize(vec3(-0.25, 0.78, 0.58));
+          vec3 hV = normalize(skyL + vDir);
+          float ndl = clamp(dot(nPert, skyL), 0.0, 1.0);
+          float wetSpec = pow(clamp(dot(nPert, hV), 0.0, 1.0), 26.0) * (0.35 + 0.65 * rH);
+          float rim = pow(clamp(1.0 - max(0.0, dot(vDir, nPert)), 0.0, 1.0), 3.2);
+          gl_FragColor.rgb += vec3(0.028, 0.052, 0.074) * (ndl * 0.22 * rH + wetSpec * 0.62 + rim * 0.26 * (0.4 + 0.6 * steep));
+        }
+        #include <fog_fragment>`
+      );
+  };
+  M.rock = rockBase;
   M.moss =
     shared.moss ||
     new THREE.MeshStandardMaterial({
@@ -1952,8 +2023,8 @@ function sampleBoulderProfile(t) {
 }
 
 function buildBoulder(bag) {
-  const segs = 64;
-  const levels = 38;
+  const segs = 88;
+  const levels = 54;
   const positions = [];
   const uvs = [];
   const colors = [];
@@ -1968,14 +2039,16 @@ function buildBoulder(bag) {
       const ca = Math.cos(a);
       const sa = Math.sin(a);
       const n =
-        (fbm2(ca * 2.1 + t * 3.7 + 4.3, sa * 2.1 - t * 2.9 - 2.1, 3) - 0.5) * 0.4 +
-        Math.sin(a * 3 + t * 3.1 + 0.4) * 0.05 +
-        Math.sin(a * 8 - t * 2.4) * 0.02 +
-        Math.sin(a * 12 + t * 5.2) * 0.009;
-      // Broken horizontal shelves, smoothed so they read as ledges not spikes.
-      const shelf = Math.max(0, Math.sin(a * 4 + t * 9.2) - 0.9) * 0.42;
-      const rx = prof.rx * (1 + n + shelf);
-      const rz = prof.rz * (1 + n * 0.84 + shelf * 0.55);
+        (fbm2(ca * 2.2 + t * 3.9 + 4.3, sa * 2.2 - t * 3.1 - 2.1, 4) - 0.5) * 0.44 +
+        Math.sin(a * 3 + t * 3.1 + 0.4) * 0.055 +
+        Math.sin(a * 8 - t * 2.4) * 0.028 +
+        Math.sin(a * 14 + t * 6.4) * 0.014;
+      // Sculpted layered basalt cliff shelves & vertical fracture clefts (craggy, never smooth!)
+      const shelf = Math.max(0, Math.sin(a * 4 + t * 11.4) - 0.78) * 0.36;
+      const strataStep = Math.sin(prof.y * 2.4 + n * 4.2) * 0.032;
+      const cleft = -Math.pow(1 - Math.abs(Math.sin(a * 5.0 + t * 2.2)), 4.0) * 0.065;
+      const rx = prof.rx * (1 + n + shelf + strataStep + cleft);
+      const rz = prof.rz * (1 + n * 0.86 + shelf * 0.58 + strataStep + cleft * 0.8);
       const x = prof.cx + ca * rx + Math.sin(t * 3.1) * 0.2;
       const z = prof.cz + sa * rz + Math.cos(t * 2.2 + 1.4) * 0.14;
       positions.push(x, prof.y, z);
@@ -2579,12 +2652,16 @@ function buildShelterFrame(bag) {
       bagStrut(bag, 'drift', stubA, stubA.clone().add(new THREE.Vector3(randRange(postRng, -0.3, 0.3), 0.22, randRange(postRng, -0.3, 0.3))), radius * 0.45, '#8f795a', 5, 0.06);
     }
     posts.push({ x, z, topY });
-    // rope lashing at the head
+    // Snug rope lashing aligned to the actual post top centerline
+    const topDir = top.clone().sub(mid).normalize();
     for (let i = 0; i < 3; i++) {
-      const t = new THREE.TorusGeometry(radius * 1.5, 0.013, 4, 10);
+      const f = 1 - (0.06 + i * 0.042) / Math.max(0.2, top.distanceTo(mid));
+      const p = new THREE.Vector3().lerpVectors(mid, top, clamp(f, 0.2, 0.98));
+      const t = new THREE.TorusGeometry(radius * 0.98 + 0.008, 0.011, 4, 10);
       attachColor(t, '#8e774f', 0.05);
-      t.rotateX(Math.PI / 2);
-      t.translate(x, topY - 0.06 - i * 0.045, z);
+      _q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), topDir);
+      t.applyQuaternion(_q);
+      t.translate(p.x, p.y, p.z);
       bag.add('rope', t);
     }
   };
@@ -2645,14 +2722,14 @@ function buildShelterFrame(bag) {
   bagStrut(bag, 'drift', new THREE.Vector3(16.42, SHELTER.floorY + 1.05, 4.95), new THREE.Vector3(18.6, den(18.6) - 0.2, 4.9), 0.045, '#8b775b', 6, 0.05);
   bagStrut(bag, 'drift', new THREE.Vector3(16.4, SHELTER.floorY + 1.1, 0.58), new THREE.Vector3(18.55, den(18.55) - 0.22, 0.4), 0.042, '#8b775b', 6, 0.05);
 
-  // Rope wraps at the top corners of the frame.
+  // Snug diagonal cross-lashings where rafters meet the top of each post.
   for (const p of posts) {
-    const q = new THREE.Vector3(p.x, p.topY - 0.12, p.z);
+    const q = new THREE.Vector3(p.x, p.topY - 0.09, p.z);
     for (let i = 0; i < 2; i++) {
-      const tor = new THREE.TorusGeometry(0.1 + i * 0.012, 0.012, 4, 10);
+      const tor = new THREE.TorusGeometry(0.076 + i * 0.006, 0.011, 4, 10);
       attachColor(tor, '#907a53', 0.04);
-      tor.rotateY(i * 0.8);
-      tor.translate(q.x, q.y - i * 0.05, q.z);
+      tor.rotateX(Math.PI / 2);
+      tor.translate(q.x, q.y - i * 0.036, q.z);
       bag.add('rope', tor);
     }
   }
@@ -2817,15 +2894,7 @@ function buildRoof(bag, rng) {
       colorFnFrom(['#a59361', '#8e7d4f'], rng, 0.1)
     );
   }
-  for (const z of [0.5, 1.7, 2.9, 4.1]) {
-    const p = roofPoint(16.02, z, -0.02);
-    const tor = new THREE.TorusGeometry(0.14, 0.014, 4, 10);
-    attachColor(tor, '#93784f', 0.05);
-    tor.rotateZ(0.08);
-    tor.rotateY(0.12);
-    tor.translate(p.x - 0.04, p.y - 0.13, z);
-    bag.add('rope', tor);
-  }
+  // Clean eave skirt edge (removed floating disconnected rope rings).
 
   // The ridge against the rock: leaf rolls and rope tied into place.
   for (let i = 0; i < 9; i++) {
@@ -4594,20 +4663,19 @@ function buildRaft(materials, rng) {
   group.add(lanternPivot);
 
   // 8) Shimmering rain drips falling off the curved dark-oilcloth boat hood eaves & arch lips into the sea
-  const raftEaveDrips = new DripCurtain({
-    count: 64,
-    minY: -0.25,
-    seed: 9411,
-    color: '#d4e6ec',
-    sampler: (r) => {
-      const side = Math.floor(r() * 4);
-      if (side === 0) return { x: -(archSpanX + 0.05), y: archSpringY - 0.02, z: randRange(r, hoodZ0 + 0.06, hoodZ1 - 0.06) };
-      if (side === 1) return { x: archSpanX + 0.05, y: archSpringY - 0.02, z: randRange(r, hoodZ0 + 0.06, hoodZ1 - 0.06) };
-      const s = randRange(r, -0.88, 0.88);
+  const raftDripOrigins = [];
+  const rdRng = rngFor(9411);
+  for (let i = 0; i < 56; i++) {
+    const side = i % 4;
+    if (side === 0) raftDripOrigins.push(new THREE.Vector3(-(archSpanX + 0.05), archSpringY - 0.02, randRange(rdRng, hoodZ0 + 0.06, hoodZ1 - 0.06)));
+    else if (side === 1) raftDripOrigins.push(new THREE.Vector3(archSpanX + 0.05, archSpringY - 0.02, randRange(rdRng, hoodZ0 + 0.06, hoodZ1 - 0.06)));
+    else {
+      const s = randRange(rdRng, -0.88, 0.88);
       const ap = evalArch(s, 0.05);
-      return { x: ap.x, y: ap.y - 0.04, z: side === 2 ? hoodZ0 : hoodZ1 };
-    },
-  });
+      raftDripOrigins.push(new THREE.Vector3(ap.x, ap.y - 0.04, side === 2 ? hoodZ0 : hoodZ1));
+    }
+  }
+  const raftEaveDrips = new DripCurtain(raftDripOrigins, { color: '#d4e6ec', intensity: 1.05 });
   group.add(raftEaveDrips.object);
 
   return {
@@ -4739,8 +4807,8 @@ function buildRefugeSandCoveAndStairs(bag, group, materials, rng) {
     bagStrut(bag, 'drift', new THREE.Vector3(S.lowerStartX, S.midY + 0.88, hz), new THREE.Vector3(S.lowerEndX, FY + 0.88, hz), 0.028, '#9a825a', 5, 0.05);
     bagStrut(bag, 'rope', new THREE.Vector3(S.lowerStartX, S.midY + 0.48, hz), new THREE.Vector3(S.lowerEndX, FY + 0.48, hz), 0.014, '#8c744b', 4, 0.05);
   }
-  supportPole(bag, 17.55, S.lowerMaxZ - 0.08, 0.6, 2.75, 0.062, 8434);
-  supportPole(bag, 17.55, S.lowerMinZ + 0.08, 0.6, 2.75, 0.062, 8435);
+  supportPole(bag, 17.55, S.lowerMaxZ - 0.08, refugeSandHeightAt(17.55, S.lowerMaxZ - 0.08) - 0.55, 2.75, 0.062, 8434);
+  supportPole(bag, 17.55, S.lowerMinZ + 0.08, refugeSandHeightAt(17.55, S.lowerMinZ + 0.08) - 0.55, 2.75, 0.062, 8435);
 
   // 3) Spacious fine-sand cove bench (clear south of all stair stilts!), shore lantern & BIG Wooden Boarding Pier!
   const benchX = C.coveSeat.x;
@@ -5375,9 +5443,8 @@ function buildBoulderLife(bag) {
       thick: 0.026 + rng() * 0.007,
     });
   }
-  // A couple of ivy strands spilling over the cave-mouth / terrace edge.
-  addIvyPlant(bag, 0.56, 1.62, rng, { segments: 5, drop: 0.09, wander: 0.4, leaves: 10, thick: 0.02 });
-  addIvyPlant(bag, 0.6, 1.18, rng, { segments: 4, drop: 0.08, wander: -0.35, leaves: 8, thick: 0.019 });
+  // Ivy strand clinging cleanly to solid basalt west of the cave mouth (never crossing the open cave doorway!).
+  addIvyPlant(bag, 0.56, 1.92, rng, { segments: 5, drop: 0.09, wander: 0.35, leaves: 10, thick: 0.02 });
 
   // Hanging ivy off the widened terrace edge, visible from the bridge.
   for (const [x, z, len] of [
@@ -5526,16 +5593,17 @@ function buildSouthShelf(bag) {
   geo.computeVertexNormals();
   bag.add('rock', geo);
 
-  // Deeply rooted back-east cliff buttress + heavy driftwood timber stilts carrying the overhanging south shelf
-  // (keeps the wide fine-sand cove & coastal stairs underneath 100% open and free of rock clipping!).
+  // Deeply rooted back-east cliff buttress + heavy driftwood timber stilts directly beneath the
+  // overhanging south rock slab (every stilt top sockets firmly into rock underside & roots deep into sand/seabed!).
   bag.add('rock', stoneBlob({ detail: 3, sx: 1.45, sy: 3.8, sz: 1.35, seed: 74.1, jag: 1.9, x: 21.8, y: 2.6, z: 6.9, ry: rng() * TAU, color: '#494a43', moss: 0.2, wet: 0.45 }));
   for (const [sx, sz, sd] of [
-    [16.8, 7.4, 761],
-    [19.9, 7.6, 762],
-    [17.8, 10.2, 763],
-    [20.6, 9.8, 764],
+    [16.85, 7.35, 761],
+    [19.85, 7.55, 762],
+    [17.65, 8.35, 763],
+    [20.25, 8.25, 764],
   ]) {
-    supportPole(bag, sx, sz, 0.4, LEDGE_Y - 1.35, 0.088, sd);
+    const baseY = Math.min(refugeSandHeightAt(sx, sz) - 0.55, 0.2);
+    supportPole(bag, sx, sz, baseY, LEDGE_Y - 1.05, 0.092, sd);
   }
 
   // Loose stones and a few clumps of moss on the new terrace.
@@ -5614,7 +5682,51 @@ function sagRope(bag, p0, p1, droop, radius, rng, segments = 3) {
   }
 }
 
-/** Hand-lashed driftwood railing: warped posts, bamboo node rings, sagging ropes. */
+/** Sample a point & tangent direction strictly along a 2-segment bent timber pole. */
+function poleAxisSample(foot, mid, top, f) {
+  if (f <= 0.5) {
+    const t = clamp(f * 2, 0, 1);
+    return {
+      pos: new THREE.Vector3().lerpVectors(foot, mid, t),
+      dir: new THREE.Vector3().subVectors(mid, foot).normalize(),
+    };
+  }
+  const t = clamp((f - 0.5) * 2, 0, 1);
+  return {
+    pos: new THREE.Vector3().lerpVectors(mid, top, t),
+    dir: new THREE.Vector3().subVectors(top, mid).normalize(),
+  };
+}
+
+/** Add a tight-fitting rope wrap or bamboo node ring directly on a pole centerline (ZERO floating rings). */
+function snugRing(bag, mat, center, dir, poleRadius, tubeRadius, color, variation = 0.04) {
+  const tor = new THREE.TorusGeometry(poleRadius + tubeRadius * 0.55, tubeRadius, 4, 10);
+  attachColor(tor, color, variation);
+  _q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
+  tor.applyQuaternion(_q);
+  tor.translate(center.x, center.y, center.z);
+  bag.add(mat, tor);
+}
+
+/** Determine exact physical ground elevation beneath (x, z) on the refuge island. */
+function refugeSupportBaseY(x, z, allowMidDeck = false) {
+  if (allowMidDeck && x >= 18.85 && x <= 22.55 && z >= 5.75 && z <= 7.80) {
+    return { y: MID_Y - 0.04, surface: 'deck' };
+  }
+  const inMainLedge =
+    ((x - LEDGE.cx) / (LEDGE.rx * 0.88)) ** 2 + ((z - LEDGE.cz) / (LEDGE.rz * 0.88)) ** 2 <= 1.0;
+  const inSouthShelf =
+    ((x - SOUTH_SHELF.cx) / (SOUTH_SHELF.rx * 0.84)) ** 2 +
+      ((z - SOUTH_SHELF.cz) / (SOUTH_SHELF.rz * 0.80)) ** 2 <=
+    1.0;
+  if (inMainLedge || inSouthShelf) {
+    return { y: LEDGE_Y - 0.12, surface: 'rock' };
+  }
+  const sandY = refugeSandHeightAt(x, z);
+  return { y: Math.min(sandY - 0.55, 0.25), surface: sandY > 0.35 ? 'sand' : 'seabed' };
+}
+
+/** Hand-lashed driftwood railing: sturdy posts, snug node rings & rope wraps, sagging hand ropes. */
 function ropeRail(bag, ax, az, bx, bz, baseY, height, seed, posts = 3) {
   const rng = rngFor(seed);
   const span = Math.hypot(bx - ax, bz - az);
@@ -5622,79 +5734,49 @@ function ropeRail(bag, ax, az, bx, bz, baseY, height, seed, posts = 3) {
   const list = [];
   for (let i = 0; i <= n; i++) {
     const t = i / n;
-    const x = lerp(ax, bx, t) + (rng() - 0.5) * 0.07;
-    const z = lerp(az, bz, t) + (rng() - 0.5) * 0.07;
-    const h = height * (0.9 + rng() * 0.22);
-    const leanX = (rng() - 0.5) * 0.16;
-    const leanZ = (rng() - 0.5) * 0.16;
-    const foot = new THREE.Vector3(x, baseY - 0.03, z);
-    const mid = new THREE.Vector3(x + leanX * 0.55, baseY + h * 0.55, z + leanZ * 0.55);
+    const x = lerp(ax, bx, t) + (rng() - 0.5) * 0.04;
+    const z = lerp(az, bz, t) + (rng() - 0.5) * 0.04;
+    const h = height * (0.94 + rng() * 0.12);
+    const leanX = (rng() - 0.5) * 0.05;
+    const leanZ = (rng() - 0.5) * 0.05;
+    const foot = new THREE.Vector3(x, baseY - 0.04, z);
+    const mid = new THREE.Vector3(x + leanX * 0.52, baseY + h * 0.52, z + leanZ * 0.52);
     const top = new THREE.Vector3(x + leanX, baseY + h, z + leanZ);
-    const r = 0.026 + rng() * 0.011;
-    bagStrut(bag, 'drift', foot, mid, r, '#97805d', 5, 0.07);
-    bagStrut(bag, 'drift', mid, top, r * 0.88, '#97805d', 5, 0.07);
-    // Bamboo node rings and rope wraps up the post.
-    for (const f of [0.28, 0.62]) {
-      const p = new THREE.Vector3().lerpVectors(foot, top, f);
-      const ring = new THREE.TorusGeometry(r * 1.55, 0.006, 3, 8);
-      attachColor(ring, '#b6a074', 0.05);
-      ring.rotateX(Math.PI / 2);
-      ring.translate(p.x, p.y, p.z);
-      bag.add('bamboo', ring);
+    const r = 0.028 + rng() * 0.008;
+    bagStrut(bag, 'drift', foot, mid, r, '#97805d', 6, 0.06);
+    bagStrut(bag, 'drift', mid, top, r * 0.9, '#97805d', 6, 0.06);
+    // Snug bamboo node rings & head rope lashings centered accurately on the post axis.
+    for (const f of [0.3, 0.62]) {
+      const s = poleAxisSample(foot, mid, top, f);
+      snugRing(bag, 'bamboo', s.pos, s.dir, r * (f < 0.5 ? 1.0 : 0.92), 0.005, '#b6a074', 0.05);
     }
-    for (let k = 0; k < 2; k++) {
-      const tor = new THREE.TorusGeometry(r * 1.95, 0.008, 3, 8);
-      attachColor(tor, '#8f784e', 0.04);
-      tor.rotateX(Math.PI / 2);
-      tor.translate(top.x, top.y - 0.05 - k * 0.04, top.z);
-      bag.add('rope', tor);
+    for (const f of [0.92, 0.87]) {
+      const s = poleAxisSample(foot, mid, top, f);
+      snugRing(bag, 'rope', s.pos, s.dir, r * 0.92, 0.008, '#8f784e', 0.04);
     }
-    // A broken fork on every third post, so no two posts match.
-    if (i % 3 === 1) {
-      bagStrut(bag, 'drift', mid, mid.clone().add(new THREE.Vector3((rng() - 0.5) * 0.32, 0.17, (rng() - 0.5) * 0.32)), r * 0.4, '#8b7756', 4, 0.05);
+    // Grounded stone shim ONLY when anchored directly onto solid rock ledges (never floating on plank edges).
+    if (i % 2 === 0 && baseY <= LEDGE_Y + 0.06) {
+      bag.add('rock', stoneBlob({ detail: 1, sx: r * 2.4, sy: r * 1.4, sz: r * 2.4, seed: seed + i * 3.7, jag: 1.5, x, y: baseY + 0.02, z, ry: rng() * TAU, color: '#5b5c52', moss: 0.25 }));
     }
-    // Cracked stone shim wedged under the foot of every second post.
-    if (i % 2 === 0) {
-      bag.add('rock', stoneBlob({ detail: 1, sx: r * 2.6, sy: r * 1.5, sz: r * 2.6, seed: seed + i * 3.7, jag: 1.7, x, y: baseY + 0.03, z, ry: rng() * TAU, color: '#5b5c52', moss: 0.25 }));
-    }
-    list.push({ x: top.x, z: top.z, yTop: baseY + h, yBase: baseY });
+    list.push({ foot, mid, top, r });
   }
-  // Two sagging hand ropes; the top one is thicker.
-  for (const f of [0.95, 0.5]) {
+  // Two sagging hand ropes tied directly between post centerlines.
+  for (const f of [0.91, 0.5]) {
     for (let i = 0; i < list.length - 1; i++) {
-      const a = list[i];
-      const b = list[i + 1];
-      const p0 = new THREE.Vector3(a.x, a.yBase + (a.yTop - a.yBase) * f, a.z);
-      const p1 = new THREE.Vector3(b.x, b.yBase + (b.yTop - b.yBase) * f, b.z);
-      sagRope(bag, p0, p1, f > 0.8 ? 0.045 : 0.075, f > 0.8 ? 0.017 : 0.011, rng, 3);
+      const p0 = poleAxisSample(list[i].foot, list[i].mid, list[i].top, f).pos;
+      const p1 = poleAxisSample(list[i + 1].foot, list[i + 1].mid, list[i + 1].top, f).pos;
+      sagRope(bag, p0, p1, f > 0.8 ? 0.045 : 0.072, f > 0.8 ? 0.016 : 0.011, rng, 3);
     }
-  }
-  // Rope wraps where the rails meet the posts.
-  for (let i = 0; i < list.length; i += 2) {
-    const a = list[i];
-    const tor = new THREE.TorusGeometry(0.026, 0.009, 3, 8);
-    attachColor(tor, '#8f784e', 0.04);
-    tor.rotateY(i * 0.7);
-    tor.translate(a.x, a.yBase + (a.yTop - a.yBase) * 0.92, a.z);
-    bag.add('rope', tor);
   }
 }
 
-/** Rope lashings and node rings along a long straight brace, breaking it up. */
+/** Snug rope lashings and bamboo node rings along a straight brace. */
 function lashTube(bag, a, b, radius, count = 3, seed = 1) {
+  void seed;
   const dir = b.clone().sub(a).normalize();
-  const rng = rngFor(seed);
   for (let i = 1; i <= count; i++) {
     const p = new THREE.Vector3().lerpVectors(a, b, i / (count + 1));
-    const tor = new THREE.TorusGeometry(radius * 1.45, 0.007, 3, 8);
-    attachColor(tor, i % 2 ? '#8f784e' : '#b5a074', 0.05);
-    _q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
-    tor.applyQuaternion(_q);
-    tor.translate(p.x, p.y, p.z);
-    bag.add(i % 2 ? 'rope' : 'bamboo', tor);
-    if (i === 2 && rng() < 0.7) {
-      bagStrut(bag, 'drift', p, new THREE.Vector3(p.x + (rng() - 0.5) * 0.22, p.y + 0.13, p.z + (rng() - 0.5) * 0.22), radius * 0.4, '#8b7756', 4, 0.05);
-    }
+    snugRing(bag, i % 2 ? 'rope' : 'bamboo', p, dir, radius, 0.007, i % 2 ? '#8f784e' : '#b5a074', 0.05);
   }
 }
 
@@ -5753,19 +5835,12 @@ function lowRail(bag, ax, az, bx, bz, baseY, seed, height = 0.7) {
     const leanZ = (rng() - 0.5) * 0.1;
     const foot = new THREE.Vector3(x, baseY - 0.02, z);
     const top = new THREE.Vector3(x + leanX, baseY + h, z + leanZ);
-    const r = 0.021 + rng() * 0.008;
+    const dir = top.clone().sub(foot).normalize();
+    const r = 0.022 + rng() * 0.007;
     bagStrut(bag, 'drift', foot, top, r, '#97805d', 5, 0.06);
-    const ring = new THREE.TorusGeometry(r * 1.5, 0.005, 3, 7);
-    attachColor(ring, '#b5a074', 0.05);
-    ring.rotateX(Math.PI / 2);
-    ring.translate(x, baseY + h * 0.5, z);
-    bag.add('bamboo', ring);
+    snugRing(bag, 'bamboo', new THREE.Vector3().lerpVectors(foot, top, 0.5), dir, r, 0.005, '#b5a074', 0.05);
     if (i % 2 === 0) {
-      const wrap = new THREE.TorusGeometry(r * 1.85, 0.007, 3, 7);
-      attachColor(wrap, '#8f784e', 0.04);
-      wrap.rotateX(Math.PI / 2);
-      wrap.translate(top.x, top.y - 0.035, top.z);
-      bag.add('rope', wrap);
+      snugRing(bag, 'rope', new THREE.Vector3().lerpVectors(foot, top, 0.92), dir, r, 0.007, '#8f784e', 0.04);
     }
     tops.push(top);
   }
@@ -5774,41 +5849,37 @@ function lowRail(bag, ax, az, bx, bz, baseY, seed, height = 0.7) {
   }
 }
 
-/** A leaning driftwood support from a lower surface up to a deck. */
-function supportPole(bag, x, z, fromY, toY, radius, seed) {
+/** A sturdy grounded driftwood support piling from bedrock, deck, or seabed up to a beam. */
+function supportPole(bag, x, z, fromY, toY, radius, seed, surface = null) {
   const rng = rngFor(seed);
-  const leanX = (rng() - 0.5) * 0.24;
-  const leanZ = (rng() - 0.5) * 0.24;
+  const leanX = (rng() - 0.5) * 0.14;
+  const leanZ = (rng() - 0.5) * 0.14;
   const foot = new THREE.Vector3(x + leanX, fromY, z + leanZ);
-  const mid = new THREE.Vector3(x + leanX * 0.35 + (rng() - 0.5) * 0.07, (fromY + toY) * 0.5, z + leanZ * 0.35 + (rng() - 0.5) * 0.07);
+  const mid = new THREE.Vector3(x + leanX * 0.42 + (rng() - 0.5) * 0.04, (fromY + toY) * 0.5, z + leanZ * 0.42 + (rng() - 0.5) * 0.04);
   const top = new THREE.Vector3(x, toY, z);
-  const r = radius * 1.2;
-  bagStrut(bag, 'drift', foot, mid, r, '#9a8361', 6, 0.07);
-  bagStrut(bag, 'drift', mid, top, r * 0.84, '#9a8361', 6, 0.07);
-  // Bamboo node rings make the long poles read as gathered poles, not pipes.
-  const dir = top.clone().sub(foot).normalize();
-  for (const f of [0.22, 0.46, 0.7, 0.88]) {
-    const p = new THREE.Vector3().lerpVectors(foot, top, f);
-    const ring = new THREE.TorusGeometry(r * 1.35, 0.006, 3, 8);
-    attachColor(ring, '#b5a074', 0.05);
-    _q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir);
-    ring.applyQuaternion(_q);
-    ring.translate(p.x, p.y, p.z);
-    bag.add('bamboo', ring);
+  const r = radius * 1.16;
+  const rUpper = r * 0.88;
+  bagStrut(bag, 'drift', foot, mid, r, '#9a8361', 7, 0.06);
+  bagStrut(bag, 'drift', mid, top, rUpper, '#9a8361', 7, 0.06);
+  // Snug bamboo node collars directly along the 2-segment pole centerline.
+  for (const f of [0.24, 0.48, 0.72, 0.88]) {
+    const s = poleAxisSample(foot, mid, top, f);
+    snugRing(bag, 'bamboo', s.pos, s.dir, f < 0.5 ? r : rUpper, 0.006, '#b5a074', 0.05);
   }
-  // Rope wraps at the head and the middle (clean timber stilts — no mid-air floating crystal rocks!).
-  for (const [py, n] of [[toY - 0.06, 3], [lerp(fromY, toY, 0.52), 2]]) {
-    for (let i = 0; i < n; i++) {
-      const tor = new THREE.TorusGeometry(r * 1.55, 0.013, 3, 9);
-      attachColor(tor, '#93784f', 0.04);
-      tor.rotateX(Math.PI / 2);
-      tor.translate(x, py - i * 0.045, z);
-      bag.add('rope', tor);
+  // Snug hemp lashings tightly hugging the top & mid pole axis (zero detached floating rings!).
+  const poleLen = Math.max(0.4, toY - fromY);
+  for (const [yOff, count] of [[0.06, 3], [poleLen * 0.46, 2]]) {
+    for (let i = 0; i < count; i++) {
+      const f = clamp(1 - (yOff + i * 0.036) / poleLen, 0.08, 0.98);
+      const s = poleAxisSample(foot, mid, top, f);
+      snugRing(bag, 'rope', s.pos, s.dir, f < 0.5 ? r : rUpper, 0.011, '#93784f', 0.04);
     }
   }
-  // Only wedge a grounded foot stone shim when the pole rests on dry solid rock/terrace (never underwater or mid-air!).
-  if (fromY > 1.5) {
-    bag.add('rock', stoneBlob({ detail: 1, sx: r * 2.4, sy: r * 1.4, sz: r * 2.4, seed: seed + 7.7, jag: 1.6, x: foot.x, y: fromY + 0.04, z: foot.z, ry: rng() * TAU, color: '#5b5c52', moss: 0.3 }));
+  // Grounded stone shim ONLY when sitting directly on solid rock; timber plinth block on wooden decks.
+  if (surface === 'rock' || (surface === null && fromY > LEDGE_Y - 0.35 && fromY < LEDGE_Y + 0.25)) {
+    bag.add('rock', stoneBlob({ detail: 1, sx: r * 2.2, sy: r * 1.25, sz: r * 2.2, seed: seed + 7.7, jag: 1.4, x: foot.x, y: fromY + 0.06, z: foot.z, ry: rng() * TAU, color: '#5b5c52', moss: 0.3 }));
+  } else if (surface === 'deck') {
+    bag.add('drift', box(r * 2.6, 0.08, r * 2.6, foot.x, fromY + 0.06, foot.z, 0, rng() * 0.3, 0, '#7c664a', 0.04));
   }
   return top;
 }
@@ -5869,21 +5940,16 @@ function stairRun(bag, { axis, x0, x1, z0, z1, yLow, yHigh, steps, seed }) {
     const la = a.clone().add(new THREE.Vector3(0, 0.5, 0));
     const lb = b.clone().add(new THREE.Vector3(0, 0.5, 0));
     sagRope(bag, la, lb, 0.08, 0.011, rng, 4);
-    // Warped end posts with rope wraps and a fork.
+    // Sturdy stair end posts with snug rope wraps centered on the post axis.
     for (const [p, flip] of [[ha, 1], [hb, -1]]) {
       const foot = new THREE.Vector3(p.x, p.y - 0.9, p.z);
-      const mid = new THREE.Vector3(p.x + 0.04 * flip, p.y - 0.45, p.z + 0.03 * flip);
+      const mid = new THREE.Vector3(p.x + 0.02 * flip, p.y - 0.45, p.z + 0.015 * flip);
+      const top = p.clone().add(new THREE.Vector3(0.01, 0.02, -0.01));
       bagStrut(bag, 'drift', foot, mid, 0.028, '#8f7a58', 5, 0.06);
-      bagStrut(bag, 'drift', mid, p.clone().add(new THREE.Vector3(0.02, 0.02, -0.02)), 0.024, '#8f7a58', 5, 0.06);
-      for (let k = 0; k < 2; k++) {
-        const tor = new THREE.TorusGeometry(0.044, 0.008, 3, 8);
-        attachColor(tor, '#8f784e', 0.04);
-        tor.rotateX(Math.PI / 2);
-        tor.translate(p.x, p.y - 0.04 - k * 0.04, p.z);
-        bag.add('rope', tor);
-      }
-      if (flip > 0) {
-        bagStrut(bag, 'drift', mid, mid.clone().add(new THREE.Vector3(0.18, 0.16, 0.1)), 0.012, '#8b7756', 4, 0.05);
+      bagStrut(bag, 'drift', mid, top, 0.025, '#8f7a58', 5, 0.06);
+      for (const f of [0.94, 0.89]) {
+        const s = poleAxisSample(foot, mid, top, f);
+        snugRing(bag, 'rope', s.pos, s.dir, 0.025, 0.007, '#8f784e', 0.04);
       }
     }
   }
@@ -5900,8 +5966,9 @@ function buildTerraces(bag) {
   supportPole(bag, 14.30, 5.55, -2.2, LEDGE_Y - 0.14, 0.072, 1217);
   lowWoodRail(bag, 14.22, 3.68, 14.22, 6.45, LEDGE_Y + 0.04, 1218, 0.78);
   lowWoodRail(bag, 14.22, 3.68, 15.10, 3.68, LEDGE_Y + 0.04, 1219, 0.78);
-  ropeRail(bag, 15.55, 9.0, 21.3, 9.0, LEDGE_Y, 0.95, 1201, 6);
-  ropeRail(bag, 21.3, 7.5, 21.3, 9.0, LEDGE_Y, 0.95, 1202, 2);
+  // Keep south rock-rim railing strictly atop the solid SOUTH_SHELF rock lip (never dangling over air!)
+  ropeRail(bag, 16.35, 8.68, 20.85, 8.68, LEDGE_Y, 0.92, 1201, 5);
+  ropeRail(bag, 20.85, 7.65, 20.85, 8.68, LEDGE_Y, 0.92, 1202, 2);
 
   // ---- widened stairs L0 -> L1 (1.35 m comfortable width right outside banana-leaf shelter) ----
   stairRun(bag, { axis: 'x', x0: 16.12, x1: 18.85, z0: 6.24, z1: 7.60, yLow: LEDGE_Y + 0.04, yHigh: MID_Y, steps: 14, seed: 1301 });
@@ -5910,7 +5977,7 @@ function buildTerraces(bag) {
   plankDeck(bag, { minX: 18.8, maxX: 20.95, minZ: 6.05, maxZ: 7.85, y: MID_Y, seed: 1401, axis: 'z' });
   plankDeck(bag, { minX: 20.95, maxX: 22.65, minZ: 5.6, maxZ: 7.25, y: MID_Y, seed: 1402, axis: 'x' });
   plankDeck(bag, { minX: 20.95, maxX: 22.65, minZ: 7.25, maxZ: 7.95, y: MID_Y, seed: 1403, axis: 'x' });
-  // Support poles from the lower shelf.
+  // Support poles grounded solidly to actual rock / sand underneath every corner.
   for (const [x, z, seed] of [
     [19.0, 6.25, 1501],
     [20.8, 6.25, 1502],
@@ -5921,27 +5988,43 @@ function buildTerraces(bag) {
     [22.45, 7.35, 1507],
     [21.15, 7.8, 1508],
   ]) {
-    supportPole(bag, x, z, LEDGE_Y, MID_Y - 0.14, 0.055, seed);
+    const g = refugeSupportBaseY(x, z, false);
+    supportPole(bag, x, z, g.y, MID_Y - 0.14, 0.056, seed, g.surface);
   }
-  // Rope rails along outer perimeter edges only (keep stair arrival x=18.8 and
-  // mid-balcony passage z=7.3 completely open & unobstructed!).
+  // Rope rails along open perimeter edges ONLY (stop east rail at z=7.18 so it NEVER overlaps the woven windbreak z=5.72..7.15!).
   ropeRail(bag, 18.8, 7.9, 20.95, 7.9, MID_Y, 0.95, 1512, 2);
-  ropeRail(bag, 22.7, 5.6, 22.7, 7.95, MID_Y, 0.95, 1514, 3);
+  ropeRail(bag, 22.68, 7.18, 22.68, 7.95, MID_Y, 0.95, 1514, 2);
   // Cross braces under the mid deck.
   bagStrut(bag, 'bamboo', new THREE.Vector3(19.0, MID_Y - 0.45, 6.25), new THREE.Vector3(20.8, MID_Y - 0.45, 7.65), 0.04, '#98825a', 5, 0.05);
   bagStrut(bag, 'bamboo', new THREE.Vector3(19.0, MID_Y - 0.45, 7.65), new THREE.Vector3(20.8, MID_Y - 0.45, 6.25), 0.04, '#98825a', 5, 0.05);
 
-  // ---- widened cave balcony east link + stair tower (1.20 m clear walking width) ----
+  // ---- widened cave balcony east link + fully grounded 4-piling stair tower (1.20 m clear walking width) ----
   stairRun(bag, { axis: 'z', x0: 21.15, x1: 22.38, z0: 7.92, z1: 9.42, yLow: MID_Y, yHigh: LANDING_MID_Y, steps: 7, seed: 1601 });
   plankDeck(bag, { minX: 21.15, maxX: 22.40, minZ: 9.35, maxZ: 10.55, y: LANDING_MID_Y, seed: 1602, axis: 'x' });
-  ropeRail(bag, 22.42, 9.35, 22.42, 10.55, LANDING_MID_Y, 0.95, 1611, 1);
-  ropeRail(bag, 21.15, 10.58, 22.40, 10.58, LANDING_MID_Y, 0.95, 1612, 1);
-  supportPole(bag, 21.35, 9.55, LEDGE_Y, LANDING_MID_Y - 0.14, 0.055, 1620);
-  supportPole(bag, 22.25, 10.35, LEDGE_Y, LANDING_MID_Y - 0.14, 0.055, 1621);
-  bagStrut(bag, 'drift', new THREE.Vector3(21.35, LEDGE_Y + 0.55, 9.55), new THREE.Vector3(22.25, LANDING_MID_Y - 0.22, 10.32), 0.042, '#8f7a58', 5, 0.05);
-  lashTube(bag, new THREE.Vector3(21.35, LEDGE_Y + 0.55, 9.55), new THREE.Vector3(22.25, LANDING_MID_Y - 0.22, 10.32), 0.042, 2, 1637);
-  bagStrut(bag, 'drift', new THREE.Vector3(21.35, LEDGE_Y + 0.55, 10.35), new THREE.Vector3(22.25, LANDING_MID_Y - 0.22, 9.58), 0.042, '#8f7a58', 5, 0.05);
-  lashTube(bag, new THREE.Vector3(21.35, LEDGE_Y + 0.55, 10.35), new THREE.Vector3(22.25, LANDING_MID_Y - 0.22, 9.58), 0.042, 2, 1638);
+  ropeRail(bag, 22.42, 9.35, 22.42, 10.55, LANDING_MID_Y, 0.95, 1611, 2);
+  ropeRail(bag, 21.15, 10.58, 22.40, 10.58, LANDING_MID_Y, 0.95, 1612, 2);
+  // 4 full-height grounded corner pilings descending all the way into the sandy cove / reef seabed!
+  const towerCorners = [
+    [21.24, 9.42, 1620],
+    [22.32, 9.42, 1621],
+    [21.24, 10.48, 1622],
+    [22.32, 10.48, 1623],
+  ];
+  for (const [tx, tz, sd] of towerCorners) {
+    const g = refugeSupportBaseY(tx, tz, false);
+    supportPole(bag, tx, tz, g.y, LANDING_MID_Y - 0.14, 0.064, sd, g.surface);
+  }
+  // Structural horizontal tie ledgers & diagonal X-bracing locked cleanly between the 4 real corner pilings
+  for (const tieY of [3.4, 6.8, LANDING_MID_Y - 0.42]) {
+    bagStrut(bag, 'drift', new THREE.Vector3(21.24, tieY, 9.42), new THREE.Vector3(22.32, tieY, 9.42), 0.042, '#8b7655', 5, 0.05);
+    bagStrut(bag, 'drift', new THREE.Vector3(21.24, tieY, 10.48), new THREE.Vector3(22.32, tieY, 10.48), 0.042, '#8b7655', 5, 0.05);
+    bagStrut(bag, 'drift', new THREE.Vector3(21.24, tieY, 9.42), new THREE.Vector3(21.24, tieY, 10.48), 0.042, '#8b7655', 5, 0.05);
+    bagStrut(bag, 'drift', new THREE.Vector3(22.32, tieY, 9.42), new THREE.Vector3(22.32, tieY, 10.48), 0.042, '#8b7655', 5, 0.05);
+  }
+  bagStrut(bag, 'drift', new THREE.Vector3(21.24, 6.8, 10.48), new THREE.Vector3(22.32, LANDING_MID_Y - 0.42, 10.48), 0.038, '#8f7a58', 5, 0.05);
+  lashTube(bag, new THREE.Vector3(21.24, 6.8, 10.48), new THREE.Vector3(22.32, LANDING_MID_Y - 0.42, 10.48), 0.038, 2, 1637);
+  bagStrut(bag, 'drift', new THREE.Vector3(22.32, 6.8, 9.42), new THREE.Vector3(22.32, LANDING_MID_Y - 0.42, 10.48), 0.038, '#8f7a58', 5, 0.05);
+  lashTube(bag, new THREE.Vector3(22.32, 6.8, 9.42), new THREE.Vector3(22.32, LANDING_MID_Y - 0.42, 10.48), 0.038, 2, 1638);
 
   stairRun(bag, { axis: 'x', x0: 21.18, x1: 19.95, z0: 9.38, z1: 10.52, yLow: LANDING_MID_Y, yHigh: TOP_Y, steps: 8, seed: 1701 });
 
@@ -5965,38 +6048,42 @@ function buildTerraces(bag) {
   bagStrut(bag, 'drift', new THREE.Vector3(16.25, TOP_Y - 0.06, 11.16), new THREE.Vector3(20.05, TOP_Y - 0.06, 11.16), 0.065, '#93805e', 6, 0.05);
   bagStrut(bag, 'drift', new THREE.Vector3(16.24, TOP_Y - 0.06, 6.02), new THREE.Vector3(16.24, TOP_Y - 0.06, 11.16), 0.065, '#93805e', 6, 0.05);
   bagStrut(bag, 'drift', new THREE.Vector3(20.06, TOP_Y - 0.06, 9.42), new THREE.Vector3(20.06, TOP_Y - 0.06, 11.16), 0.055, '#8f7a58', 5, 0.05);
+  // 100% gravity-grounded terrace pilings: inner posts rest solidly on MID deck / rock ledge;
+  // outer seaward posts ([16.78, 10.95], [19.90, 10.60]) descend cleanly into the sandy cove floor
+  // while leaving the boarding pier steps (x<=16.65, z<=10.75) and lower stairs (z>=11.50) 100% clear!
   for (const [x, z, seed] of [
     [16.48, 6.22, 1808],
     [18.65, 6.22, 1809],
     [20.72, 6.22, 1810],
-    [16.48, 8.5, 1811],
-    [20.65, 8.5, 1812],
-    [16.48, 10.6, 1813],
-    [19.9, 10.6, 1814],
+    [16.48, 8.40, 1811],
+    [20.65, 8.40, 1812],
+    [16.78, 10.95, 1813],
+    [19.90, 10.60, 1814],
   ]) {
-    const baseY = x >= 18.8 && z <= 7.85 ? MID_Y : LEDGE_Y;
-    supportPole(bag, x, z, baseY, TOP_Y - 0.16, 0.062, seed);
+    const g = refugeSupportBaseY(x, z, true);
+    supportPole(bag, x, z, g.y, TOP_Y - 0.16, 0.068, seed, g.surface);
   }
-  for (const [x, zFoot, seed] of [
-    [16.6, 9.05, 1851],
-    [18.35, 9.15, 1852],
-    [19.9, 9.12, 1853],
+  // Authentic cliffside carpentry: 3 diagonal timber knee-braces deeply embedded into the solid basalt
+  // underside rock face of SOUTH_SHELF (z = 8.15, y = LEDGE_Y - 0.75) carrying the cantilevered seaward rim beam!
+  for (const [x, seed] of [
+    [16.78, 1851],
+    [18.35, 1852],
+    [19.90, 1853],
   ]) {
-    const foot = new THREE.Vector3(x, LEDGE_Y + 0.02, zFoot);
-    const mid = new THREE.Vector3(x + (x < 18.5 ? -0.06 : 0.06), (LEDGE_Y + TOP_Y) * 0.5, zFoot + 0.95);
-    const top = new THREE.Vector3(x, TOP_Y - 0.16, 11.08);
-    bagStrut(bag, 'drift', foot, mid, 0.052, '#9a8361', 6, 0.07);
-    bagStrut(bag, 'drift', mid, top, 0.045, '#9a8361', 6, 0.07);
-    lashTube(bag, foot, mid, 0.052, 2, seed);
-    lashTube(bag, mid, top, 0.045, 2, seed + 1);
-    bag.add('rock', stoneBlob({ detail: 1, sx: 0.14, sy: 0.12, sz: 0.14, seed: seed + 2, jag: 1.6, x, y: LEDGE_Y + 0.04, z: zFoot, color: '#5b5c52', moss: 0.45 }));
+    const rockAnchor = new THREE.Vector3(x, LEDGE_Y - 0.72, 8.18);
+    const beamJoint = new THREE.Vector3(x, TOP_Y - 0.16, 10.95);
+    bagStrut(bag, 'drift', rockAnchor, beamJoint, 0.056, '#947e5c', 6, 0.06);
+    lashTube(bag, rockAnchor, beamJoint, 0.056, 3, seed);
   }
-  bagStrut(bag, 'bamboo', new THREE.Vector3(16.55, LEDGE_Y + 0.5, 8.55), new THREE.Vector3(20.45, TOP_Y - 0.4, 8.55), 0.042, '#a18a5f', 5, 0.05);
-  lashTube(bag, new THREE.Vector3(16.55, LEDGE_Y + 0.5, 8.55), new THREE.Vector3(20.45, TOP_Y - 0.4, 8.55), 0.042, 4, 1831);
-  bagStrut(bag, 'bamboo', new THREE.Vector3(16.55, LEDGE_Y + 0.5, 10.55), new THREE.Vector3(19.85, TOP_Y - 0.4, 10.55), 0.042, '#a18a5f', 5, 0.05);
-  lashTube(bag, new THREE.Vector3(16.55, LEDGE_Y + 0.5, 10.55), new THREE.Vector3(19.85, TOP_Y - 0.4, 10.55), 0.042, 4, 1832);
-  bagStrut(bag, 'bamboo', new THREE.Vector3(16.5, LEDGE_Y + 0.5, 8.55), new THREE.Vector3(16.5, LEDGE_Y + 2.5, 10.55), 0.038, '#9a855d', 5, 0.05);
-  lashTube(bag, new THREE.Vector3(16.5, LEDGE_Y + 0.5, 8.55), new THREE.Vector3(16.5, LEDGE_Y + 2.5, 10.55), 0.038, 2, 1835);
+  // High-level horizontal ledger beams & diagonal wind-braces connecting the actual grounded terrace pilings
+  // (all kept above LEDGE_Y = 7.75 m so the fine-sand beach walkway below stays wide open!).
+  bagStrut(bag, 'drift', new THREE.Vector3(16.78, LEDGE_Y + 0.35, 10.95), new THREE.Vector3(19.90, LEDGE_Y + 0.35, 10.60), 0.048, '#8d7857', 6, 0.05);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(16.48, LEDGE_Y + 0.5, 8.40), new THREE.Vector3(20.65, TOP_Y - 0.35, 8.40), 0.042, '#a18a5f', 5, 0.05);
+  lashTube(bag, new THREE.Vector3(16.48, LEDGE_Y + 0.5, 8.40), new THREE.Vector3(20.65, TOP_Y - 0.35, 8.40), 0.042, 4, 1831);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(16.78, LEDGE_Y + 0.5, 10.95), new THREE.Vector3(19.90, TOP_Y - 0.35, 10.60), 0.042, '#a18a5f', 5, 0.05);
+  lashTube(bag, new THREE.Vector3(16.78, LEDGE_Y + 0.5, 10.95), new THREE.Vector3(19.90, TOP_Y - 0.35, 10.60), 0.042, 4, 1832);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(16.48, LEDGE_Y + 0.5, 8.40), new THREE.Vector3(16.78, TOP_Y - 0.45, 10.95), 0.038, '#9a855d', 5, 0.05);
+  lashTube(bag, new THREE.Vector3(16.48, LEDGE_Y + 0.5, 8.40), new THREE.Vector3(16.78, TOP_Y - 0.45, 10.95), 0.038, 2, 1835);
 
   // LOW wooden railings (0.48 m tall) around the open edges of the expanded terrace
   // so seated views toward BOTH the original stilt cabin AND the open ocean stay wide open!
@@ -6012,41 +6099,53 @@ function buildTerraces(bag) {
   for (const [x, y] of [[21.18, LANDING_MID_Y], [19.98, TOP_Y]]) {
     bagStrut(bag, 'drift', new THREE.Vector3(x, y - 0.02, 10.55), new THREE.Vector3(x, y + 0.95, 10.55), 0.03, '#8f7a58', 4, 0.05);
   }
-  // Woven windbreak on the cave balcony's east side.
+  // Artisan-framed woven reed windbreak on the cave balcony's east side (top/bottom bamboo rails + snug lashings).
+  const wbUp = new THREE.Vector3(0, 1, 0);
   for (const z of [5.72, 6.45, 7.15]) {
-    bagStrut(bag, 'drift', new THREE.Vector3(22.66, MID_Y - 0.02, z), new THREE.Vector3(22.65, MID_Y + 1.08, z), 0.028, '#8f7a58', 4, 0.06);
+    bagStrut(bag, 'drift', new THREE.Vector3(22.66, MID_Y - 0.02, z), new THREE.Vector3(22.65, MID_Y + 1.08, z), 0.030, '#8f7a58', 6, 0.05);
+    snugRing(bag, 'rope', new THREE.Vector3(22.65, MID_Y + 1.02, z), wbUp, 0.030, 0.007, '#8f784e', 0.04);
+    snugRing(bag, 'rope', new THREE.Vector3(22.66, MID_Y + 0.14, z), wbUp, 0.030, 0.007, '#8f784e', 0.04);
   }
+  bagStrut(bag, 'bamboo', new THREE.Vector3(22.64, MID_Y + 1.03, 5.70), new THREE.Vector3(22.64, MID_Y + 1.03, 7.18), 0.026, '#9e885d', 5, 0.05);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(22.64, MID_Y + 0.12, 5.70), new THREE.Vector3(22.64, MID_Y + 0.12, 7.18), 0.024, '#927c53', 5, 0.05);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(22.64, MID_Y + 0.58, 5.70), new THREE.Vector3(22.64, MID_Y + 0.58, 7.18), 0.018, '#957f56', 5, 0.05);
   addQuadGrid(
     bag,
     'weave',
+    5,
     4,
-    3,
     (i, j) => {
-      const z = 5.72 + (i / 4) * 1.45;
-      const y = MID_Y + 0.12 + (j / 3) * 0.9;
-      return new THREE.Vector3(22.63 - Math.sin((i / 4) * Math.PI) * 0.03, y, z + Math.sin(j * 2 + i) * 0.015);
+      const z = 5.73 + (i / 5) * 1.41;
+      const y = MID_Y + 0.14 + (j / 4) * 0.88;
+      return new THREE.Vector3(22.62 - Math.sin((i / 5) * Math.PI) * 0.022, y, z + Math.sin(j * 2 + i) * 0.01);
     },
-    (i, j) => [(i / 4) * 1.45, (j / 3) * 0.9],
-    colorFnFrom(['#a8976a', '#928159'], rng, 0.08)
+    (i, j) => [(i / 5) * 1.41, (j / 4) * 0.88],
+    colorFnFrom(['#9c8a5e', '#86764f', '#928056'], rng, 0.09)
   );
 
-  // ---- leaf awning over the stair landing, lashed to the tower uprights ----
+  // ---- 4-post gravity-grounded leaf awning over the stair landing (ZERO floating diagonal poles!) ----
   const canY = LANDING_MID_Y + 2.65;
-  for (const z of [9.29, 10.31]) {
-    bagStrut(bag, 'drift', new THREE.Vector3(22.32, LANDING_MID_Y - 0.04, z), new THREE.Vector3(22.3, canY + 0.05, z), 0.038, '#967f5c', 5, 0.06);
-    bagStrut(bag, 'drift', new THREE.Vector3(21.5, LANDING_MID_Y + 1.0, z), new THREE.Vector3(22.3, canY - 0.1, z), 0.026, '#8f7a58', 4, 0.05);
-    for (let k = 0; k < 2; k++) {
-      const tor = new THREE.TorusGeometry(0.058, 0.009, 3, 8);
-      attachColor(tor, '#8f784e', 0.04);
-      tor.rotateX(Math.PI / 2);
-      tor.translate(22.3, canY - 0.04 - k * 0.05, z);
-      bag.add('rope', tor);
+  const upDir = new THREE.Vector3(0, 1, 0);
+  for (const z of [9.42, 10.48]) {
+    // Tall east corner post resting squarely on the landing deck directly over the grounded tower piling
+    bagStrut(bag, 'drift', new THREE.Vector3(22.32, LANDING_MID_Y - 0.04, z), new THREE.Vector3(22.32, canY + 0.05, z), 0.040, '#967f5c', 6, 0.05);
+    // West corner post rising cleanly from the outer west landing edge to the eave beam
+    bagStrut(bag, 'drift', new THREE.Vector3(21.24, LANDING_MID_Y - 0.04, z), new THREE.Vector3(21.24, canY - 0.14, z), 0.036, '#927b59', 6, 0.05);
+    // True 45° carpentry knee-brace connecting the east vertical post to the overhead rafter (both ends solid!)
+    bagStrut(bag, 'drift', new THREE.Vector3(22.32, canY - 0.62, z), new THREE.Vector3(21.74, canY - 0.09, z), 0.026, '#8f7a58', 5, 0.05);
+    // Snug lashing collars on both post heads
+    for (const dy of [0.05, 0.09]) {
+      snugRing(bag, 'rope', new THREE.Vector3(22.32, canY - dy, z), upDir, 0.040, 0.008, '#8f784e', 0.04);
+      snugRing(bag, 'rope', new THREE.Vector3(21.24, canY - 0.18 - dy, z), upDir, 0.036, 0.008, '#8f784e', 0.04);
     }
-    bag.add('rock', stoneBlob({ detail: 1, sx: 0.12, sy: 0.18, sz: 0.12, seed: 1630 + z, jag: 1.4, x: 22.32, y: LANDING_MID_Y + 0.04, z, color: '#5d5e54' }));
+    // Timber base plinth blocks anchoring posts cleanly to the landing deck planks
+    bag.add('drift', box(0.13, 0.06, 0.13, 22.32, LANDING_MID_Y + 0.02, z, 0, 0, 0, '#7c664a', 0.04));
+    bag.add('drift', box(0.12, 0.06, 0.12, 21.24, LANDING_MID_Y + 0.02, z, 0, 0, 0, '#7c664a', 0.04));
   }
-  bagStrut(bag, 'bamboo', new THREE.Vector3(22.3, canY, 9.24), new THREE.Vector3(22.3, canY, 10.36), 0.026, '#a38d61', 5, 0.05);
-  bagStrut(bag, 'bamboo', new THREE.Vector3(22.3, canY, 9.29), new THREE.Vector3(21.25, canY - 0.18, 9.29), 0.024, '#a38d61', 5, 0.05);
-  bagStrut(bag, 'bamboo', new THREE.Vector3(22.3, canY, 10.31), new THREE.Vector3(21.25, canY - 0.18, 10.31), 0.024, '#a38d61', 5, 0.05);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(22.32, canY, 9.32), new THREE.Vector3(22.32, canY, 10.58), 0.028, '#a38d61', 5, 0.05);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(21.24, canY - 0.17, 9.32), new THREE.Vector3(21.24, canY - 0.17, 10.58), 0.026, '#a38d61', 5, 0.05);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(22.32, canY, 9.42), new THREE.Vector3(21.20, canY - 0.18, 9.42), 0.025, '#a38d61', 5, 0.05);
+  bagStrut(bag, 'bamboo', new THREE.Vector3(22.32, canY, 10.48), new THREE.Vector3(21.20, canY - 0.18, 10.48), 0.025, '#a38d61', 5, 0.05);
   addQuadGrid(
     bag,
     'thatch',
@@ -6115,17 +6214,18 @@ function buildTerraces(bag) {
     }
   }
 
-  // Rope, vine and shell garlands tie the cave mouth to the balcony/terrace.
+  // Subtle rock-hugging mossy creepers anchored cleanly along both stone cave jambs
+  // (keeps the cave mouth doorway and storm-ocean sightline completely clean!).
   bag.add(
     'vine',
     vineTube(
       [
-        new THREE.Vector3(21.9, 11.68, 5.96),
-        new THREE.Vector3(21.55, 11.2, 5.9),
-        new THREE.Vector3(21.32, 10.55, 5.86),
-        new THREE.Vector3(21.3, 10.0, 5.9),
+        new THREE.Vector3(20.82, 11.62, 5.95),
+        new THREE.Vector3(20.66, 11.15, 5.92),
+        new THREE.Vector3(20.58, 10.55, 5.88),
+        new THREE.Vector3(20.62, 9.92, 5.92),
       ],
-      0.02,
+      0.018,
       12,
       4
     )
@@ -6134,26 +6234,16 @@ function buildTerraces(bag) {
     'vine',
     vineTube(
       [
-        new THREE.Vector3(22.34, 11.42, 5.9),
-        new THREE.Vector3(22.48, 10.9, 5.86),
-        new THREE.Vector3(22.6, 10.2, 5.8),
+        new THREE.Vector3(22.74, 11.48, 5.92),
+        new THREE.Vector3(22.84, 10.92, 5.88),
+        new THREE.Vector3(22.88, 10.22, 5.86),
+        new THREE.Vector3(22.82, 9.65, 5.90),
       ],
-      0.018,
+      0.017,
       10,
       4
     )
   );
-  bagStrut(bag, 'rope', new THREE.Vector3(22.55, 11.35, 5.92), new THREE.Vector3(22.66, MID_Y + 1.0, 5.76), 0.01, '#8f794f', 3, 0.04);
-  for (let i = 0; i < 3; i++) {
-    const x = 22.58 + (i - 1) * 0.02;
-    const y = MID_Y + 1.06 + i * 0.2;
-    const z = 5.78 - i * 0.005;
-    bagStrut(bag, 'rope', new THREE.Vector3(x, y, z), new THREE.Vector3(x, y - 0.1, z), 0.004, '#947a4e', 3, 0.04);
-    const sh = shellGeometry(0.55 + i * 0.08, 1941 + i);
-    sh.rotateX(1.1);
-    sh.translate(x, y - 0.14, z);
-    bag.add('shell', sh);
-  }
 }
 
 /** Cave chamber carved into the boulder, with a rock mouth frame and props. */
@@ -6241,9 +6331,9 @@ function buildCave(bag, materials, rng) {
     return new THREE.Vector3(x, y, z1 + (hash(i * 5.7 + j) - 0.5) * 0.04);
   }, false, 7.4, 0.24);
 
-  // Corner rock buttresses sealing the back two cave seams naturally.
+  // Corner rock buttresses sealing the back two cave seams naturally (detail: 3 for smooth sculpted basalt).
   for (const [cx, cz, seed] of [[x0 - 0.02, z0 - 0.02, 741], [x1 + 0.02, z0 - 0.02, 749]]) {
-    bag.add('rock', stoneBlob({ detail: 2, sx: 0.34, sy: (y1 - y0) * 0.62, sz: 0.34, seed, jag: 1.35, x: cx, y: (y0 + y1) * 0.5, z: cz, ry: rng() * TAU, color: '#46473f', moss: 0.04 }));
+    bag.add('rock', stoneBlob({ detail: 3, sx: 0.34, sy: (y1 - y0) * 0.62, sz: 0.34, seed, jag: 1.35, x: cx, y: (y0 + y1) * 0.5, z: cz, ry: rng() * TAU, color: '#46473f', moss: 0.04 }));
   }
 
   // Hanging stone teeth, wall outcrops and smoke-black ceiling lumps (detail: 2 for smooth mineral silhouette).
@@ -6284,7 +6374,7 @@ function buildCave(bag, materials, rng) {
     [22.5, 11.12, 6.14, 0.34, 0.26, 0.28, 20.1],
   ];
   for (const [x, y, z, sx, sy, sz, seed] of mantle) {
-    bag.add('rock', stoneBlob({ detail: 2, sx, sy, sz, seed, jag: 1.35, x, y, z, ry: rng() * TAU, color: '#585950', moss: 0.35 }));
+    bag.add('rock', stoneBlob({ detail: 3, sx, sy, sz, seed, jag: 1.35, x, y, z, ry: rng() * TAU, color: '#585950', moss: 0.35, wet: 0.55 }));
   }
   // A few ferns rooted on the mouth lintel.
   bag.add('moss', stoneBlob({ detail: 1, sx: 0.6, sy: 0.05, sz: 0.28, seed: 21.3, jag: 2.2, x: 21.4, y: 11.86, z: 5.95, color: '#5f7043', moss: 0.9 }));
@@ -6406,13 +6496,17 @@ function buildExpandedProps(bag, rng) {
   for (const [px, pz] of cornerPosts) {
     bagStrut(bag, 'drift', new THREE.Vector3(px, TOP_Y - 0.04, pz), new THREE.Vector3(px, eaveY + 0.08, pz), 0.048, '#937b59', 6, 0.05);
     for (let k = 0; k < 2; k++) {
-      const tor = new THREE.TorusGeometry(0.062, 0.009, 4, 9);
+      const tor = new THREE.TorusGeometry(0.053, 0.0085, 4, 10);
       attachColor(tor, '#8f764e', 0.04);
       tor.rotateX(Math.PI / 2);
-      tor.translate(px, eaveY - 0.04 - k * 0.055, pz);
+      tor.translate(px, eaveY - 0.04 - k * 0.042, pz);
       bag.add('rope', tor);
     }
-    bag.add('rock', stoneBlob({ detail: 1, sx: 0.14, sy: 0.12, sz: 0.14, seed: 1920 + px * 7 + pz, jag: 1.4, x: px, y: TOP_Y + 0.04, z: pz, color: '#595a50', moss: 0.35 }));
+    // Timber base collar shoe bolting the burlap pavilion post cleanly onto the 2nd-floor deck
+    bag.add('drift', box(0.15, 0.07, 0.15, px, TOP_Y + 0.03, pz, 0, 0, 0, '#7a6448', 0.04));
+    // Diagonal timber knee-brace along the eave side for lateral storm rigidity
+    const zSign = pz < bMidZ ? 1 : -1;
+    bagStrut(bag, 'drift', new THREE.Vector3(px, eaveY - 0.52, pz), new THREE.Vector3(px, eaveY - 0.04, pz + zSign * 0.46), 0.028, '#8d7554', 5, 0.05);
   }
   bagStrut(bag, 'bamboo', new THREE.Vector3(bMinX, eaveY, bMinZ), new THREE.Vector3(bMinX, eaveY, bMaxZ), 0.032, '#9e885d', 5, 0.05);
   bagStrut(bag, 'bamboo', new THREE.Vector3(bMaxX, eaveY, bMinZ), new THREE.Vector3(bMaxX, eaveY, bMaxZ), 0.032, '#9e885d', 5, 0.05);
@@ -6486,12 +6580,12 @@ function buildExpandedProps(bag, rng) {
   void rng;
 }
 
-/** Hanging lantern over the mid nook: statics here, flame/light at assembly. */
+/** Hanging lantern over the mid nook: anchored cleanly to the 2nd-floor deck underside joist (TOP_Y - 0.12). */
 function buildNookHangingLantern(bag) {
   const x = 19.6;
   const z = 6.6;
-  const baseY = MID_Y + 2.0;
-  bagStrut(bag, 'rope', new THREE.Vector3(x, MID_Y + 2.6, z), new THREE.Vector3(x, baseY + 0.34, z), 0.008, '#947a4e', 3, 0.04);
+  const baseY = TOP_Y - 0.96;
+  bagStrut(bag, 'rope', new THREE.Vector3(x, TOP_Y - 0.12, z), new THREE.Vector3(x, baseY + 0.34, z), 0.008, '#947a4e', 3, 0.04);
   bagCyl(bag, 'drift', 0.085, 0.095, 0.022, 10, x, baseY + 0.011, z, 0, 0, 0, '#9a8360', 0.04);
   for (const [sx, sz] of [
     [-1, -1],
@@ -6635,12 +6729,12 @@ function buildHandLantern(materials, rng, name) {
   return group;
 }
 
-/** Nook shell chime hanging from the sailcloth awning. */
+/** Nook shell chime hanging cleanly beneath the 2nd-floor timber deck edge. */
 function buildNookChime(materials, rng) {
   const group = new THREE.Group();
   group.name = 'refuge-chime-nook';
   group.userData = { kind: 'chime' };
-  group.position.set(20.75, MID_Y + 2.65, 7.65);
+  group.position.set(20.68, TOP_Y - 0.14, 7.58);
   const bambooParts = [];
   const shellParts = [];
   const ring = new THREE.TorusGeometry(0.07, 0.009, 3, 9);
@@ -6958,7 +7052,7 @@ export function createRefuge(sharedMaterials = {}, textureBundleIn = null) {
   // Interactive handmade props on the new levels (separate groups so the root
   // can pick them up, inspect them or move them).
   const midStool = buildStoolProp(materials, 2001, 'refuge-stool-mid');
-  midStool.position.set(20.62, MID_Y, 7.62);
+  midStool.position.set(20.38, MID_Y + 0.015, 7.28);
   group.add(midStool);
   const topStool = buildStoolProp(materials, 2002, 'refuge-stool-top');
   topStool.position.set(17.15, TOP_Y, 10.35);
@@ -7085,11 +7179,42 @@ export function createRefuge(sharedMaterials = {}, textureBundleIn = null) {
     burlapDripOrigins.push(new THREE.Vector3(x, py, bMaxZ + 0.04));
     burlapDripOrigins.push(new THREE.Vector3(x, py, bMinZ - 0.04));
   }
-  const burlapEaveDrips = new DripCurtain(burlapDripOrigins, BURLAP_CANOPY.eaveY - TOP_Y, {
+  const burlapEaveDrips = new DripCurtain(burlapDripOrigins, {
     color: '#c6dce6',
-    rate: 0.92,
+    intensity: 1.05,
   });
   group.add(burlapEaveDrips.object);
+
+  // Glistening Cave-Mouth Stone-Arch Lintel Drip Curtain (clearly visible pouring off the rocky arch in P09!)
+  const caveArchDripOrigins = [];
+  const caRng = rngFor(0x7c41);
+  for (let i = 0; i < 46; i++) {
+    const t = i / 45;
+    const x = lerp(20.88, 22.74, t) + randRange(caRng, -0.04, 0.04);
+    const archCurve = Math.sin(t * Math.PI);
+    const y = lerp(11.18, 11.62, archCurve) + randRange(caRng, -0.05, 0.05);
+    const z = 5.96 + randRange(caRng, 0.0, 0.18);
+    caveArchDripOrigins.push(new THREE.Vector3(x, y, z));
+  }
+  const caveArchDrips = new DripCurtain(caveArchDripOrigins, {
+    color: '#dcecf4',
+    intensity: 1.65,
+  });
+  group.add(caveArchDrips.object);
+
+  // Warm weathered storm lantern mounted neatly atop the east cave-balcony windbreak post (22.65, MID_Y+1.08, 7.15)
+  // — softly warms the rain-slick balcony planks and backlights pouring storm rain right outside the cave mouth!
+  const caveBalconyLantern = buildLantern(
+    { brass: sharedMaterials.brass || materials.drift, lampGlass: sharedMaterials.lampGlass || materials.candle, ember: sharedMaterials.ember || materials.flame },
+    0.76,
+    textureBundleIn?.softGlowMap || getRefugeTextures().glowMap
+  );
+  caveBalconyLantern.position.set(22.58, MID_Y + 1.16, 7.15);
+  group.add(caveBalconyLantern);
+  const caveBalconyLight = new THREE.PointLight('#ffb166', 4.6, 10.5, 1.62);
+  caveBalconyLight.position.set(22.46, MID_Y + 1.24, 7.18);
+  caveBalconyLight.name = 'refuge-cave-balcony-light';
+  group.add(caveBalconyLight);
 
   // Warm wayfinding candle lantern at the widened banana-leaf shelter stair entry
   const stairGuideCandle = createFlame(materials, new THREE.Vector3(16.18, LEDGE_Y + 0.96, 6.26), rng, {
@@ -7159,6 +7284,10 @@ export function createRefuge(sharedMaterials = {}, textureBundleIn = null) {
   fireGlow.position.set(18.0, SHELTER.floorY + 0.42, 4.55);
   fireGlow.scale.setScalar(1.6);
   group.add(fireGlow);
+
+  // Lush coastal flora growing organically out of the refuge boulder crevices, rocky shelves & cove cliffs:
+  // Multi-color wildflowers (ivory, lavender, golden gorse, coral poppy, alpine bluebell), shrubs & cliff grass!
+  const refugeFlora = buildRefugeBotanicalFlora(group);
 
   // -------------------------------------------------------------------------
   // Animation
@@ -7234,6 +7363,11 @@ export function createRefuge(sharedMaterials = {}, textureBundleIn = null) {
     bPosAttr.needsUpdate = true;
     burlapTeaSteam.update(dt);
     burlapEaveDrips.update(dt, (0.75 + windAmt * 0.45) * rain);
+    caveArchDrips.update(dt, (0.95 + windAmt * 0.55) * rain);
+    caveBalconyLight.intensity = 4.6 * (0.92 + Math.sin(t * 7.4 + 1.2) * 0.05 + Math.sin(t * 15.8) * 0.025);
+    if (caveBalconyLantern.userData?.flame) {
+      caveBalconyLantern.userData.flame.scale.setScalar(0.82 + Math.sin(t * 8.4 + 0.9) * 0.12);
+    }
 
     // Eave leaf fringe.
     for (let i = 0; i < fringeCount; i++) {
@@ -7412,6 +7546,7 @@ export function createRefuge(sharedMaterials = {}, textureBundleIn = null) {
 
     // Fire embers.
     fireGlow.material.opacity = (0.15 + Math.sin(t * 7.7) * 0.03 + Math.sin(t * 13.1 + 0.7) * 0.02) * (1 - rain * 0.2) + flashAmt * 0.04;
+    refugeFlora?.update(t, windAmt);
   };
 
   const anchors = {
@@ -7450,11 +7585,11 @@ export function createRefuge(sharedMaterials = {}, textureBundleIn = null) {
   const LB = { minY: LEDGE_Y - 0.2, maxY: MID_Y - 0.07 };
   const colliders = [
     { minX: 20.1, maxX: 23.4, minZ: 0.3, maxZ: 5.75, minY: 7.55, maxY: MID_Y - 0.07, tag: 'boulder' },
-    { minX: 18.6, maxX: 19.98, minZ: 0.52, maxZ: 2.54, ...LB, tag: 'bed' },
-    { minX: 16.68, maxX: 17.74, minZ: 1.98, maxZ: 2.86, ...LB, tag: 'table' },
-    { minX: 17.34, maxX: 18.66, minZ: 3.92, maxZ: 5.18, ...LB, tag: 'hearth' },
-    { minX: 19.5, maxX: 20.3, minZ: 6.1, maxZ: 6.64, minY: MID_Y - 0.05, maxY: MID_Y + 0.55, tag: 'nookTable' },
-    { minX: 22.2, maxX: 22.86, minZ: 3.0, maxZ: 3.62, minY: CAVE.floorY - 0.05, maxY: CAVE.floorY + 0.45, tag: 'caveShelf' },
+    { minX: 18.6, maxX: 19.98, minZ: 0.52, maxZ: 2.54, minY: LEDGE_Y - 0.2, maxY: LEDGE_Y + 0.58, jumpable: true, tag: 'bed' },
+    { minX: 16.68, maxX: 17.74, minZ: 1.98, maxZ: 2.86, minY: LEDGE_Y - 0.2, maxY: LEDGE_Y + 0.66, jumpable: true, tag: 'table' },
+    { minX: 17.34, maxX: 18.66, minZ: 3.92, maxZ: 5.18, minY: LEDGE_Y - 0.2, maxY: LEDGE_Y + 0.48, jumpable: true, tag: 'hearth' },
+    { minX: 19.5, maxX: 20.3, minZ: 6.1, maxZ: 6.64, minY: MID_Y - 0.05, maxY: MID_Y + 0.55, jumpable: true, tag: 'nookTable' },
+    { minX: 22.2, maxX: 22.86, minZ: 3.0, maxZ: 3.62, minY: CAVE.floorY - 0.05, maxY: CAVE.floorY + 0.45, jumpable: true, tag: 'caveShelf' },
     { minX: 20.55, maxX: 23.0, minZ: 2.62, maxZ: 5.84, minY: CAVE.ceilingY - 0.05, maxY: CAVE.ceilingY + 0.35, tag: 'caveCeiling' },
     // Small driftwood tea table under the burlap canopy (leave plenty of walking space around all 4 sides)
     {
@@ -7464,6 +7599,7 @@ export function createRefuge(sharedMaterials = {}, textureBundleIn = null) {
       maxZ: BURLAP_CANOPY.table.z + 0.38,
       minY: TOP_Y - 0.05,
       maxY: TOP_Y + 0.72,
+      jumpable: true,
       tag: 'burlapTable',
     },
   ];
@@ -7493,5 +7629,291 @@ export function createRefuge(sharedMaterials = {}, textureBundleIn = null) {
     walk: buildWalkData(),
   };
 }
+
+/**
+ * Adds lush coastal wildflowers (6+ colors across 2 textures), wind-sculpted boulder shrubs,
+ * and crevice grass tufts growing organically across the banana-leaf refuge boulder, rocky ledges,
+ * cave arch lip & cove boulders — keeping every walkable stair, path, shelter & cave mouth clear!
+ */
+function buildRefugeBotanicalFlora(parent) {
+  const floraGrp = new THREE.Group();
+  floraGrp.name = 'refuge-coastal-botanical-flora';
+  parent.add(floraGrp);
+
+  const windU = { uTime: { value: 0 }, uWind: { value: 0.8 } };
+  const patchSway = (mat, amp = 0.08, freq = 2.4) => {
+    mat.customProgramCacheKey = () => `refuge_flora_sway_${amp}_${freq}`;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = windU.uTime;
+      shader.uniforms.uWind = windU.uWind;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uWind;')
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          float _h = clamp(position.y * 1.15, 0.0, 1.4);
+          vec4 _iW = vec4(0.0, 0.0, 0.0, 1.0);
+          #ifdef USE_INSTANCING
+            _iW = instanceMatrix * _iW;
+          #endif
+          float _ph = _iW.x * 0.65 + _iW.z * 0.55;
+          float _sw = sin(uTime * ${freq.toFixed(2)} + _ph) * 0.65 + sin(uTime * ${(freq * 1.9).toFixed(2)} + _ph * 1.7) * 0.35;
+          transformed.x += _sw * _h * _h * ${amp.toFixed(3)} * (0.45 + 0.75 * uWind);
+          transformed.z += cos(uTime * ${(freq * 0.85).toFixed(2)} + _ph) * _h * _h * ${(amp * 0.55).toFixed(3)} * (0.45 + 0.75 * uWind);`
+        );
+    };
+    return mat;
+  };
+
+  const makeCrossCard = (w, h, cards = 3) => {
+    const parts = [];
+    for (let i = 0; i < cards; i++) {
+      const p = new THREE.PlaneGeometry(w, h, 1, 1);
+      p.translate(0, h * 0.48, 0);
+      p.rotateY((i / cards) * Math.PI);
+      parts.push(p);
+    }
+    const g = mergeGeometries(parts, false);
+    for (const p of parts) p.dispose();
+    g.computeVertexNormals();
+    return g;
+  };
+
+  // 1) Multi-color coastal cliff wildflower texture (ivory, lavender, golden gorse, coral poppy, sky bluebell, rose thrift)
+  const makeFlowerTex = (seed, palette) => {
+    const S = 256;
+    const [c, ctx] = makeCanvas(S);
+    const rng = rngFor(seed);
+    ctx.clearRect(0, 0, S, S);
+    for (let s = 0; s < 11; s++) {
+      const f = (s / 10) * 2 - 1;
+      const bx = S * (0.5 + f * 0.14);
+      const tx = S * (0.5 + f * 0.38 + (rng() - 0.5) * 0.08);
+      const ty = S * (0.14 + Math.abs(f) * 0.24 + rng() * 0.12);
+      const cx = (bx + tx) * 0.5 + f * 14;
+      const cy = S * 0.56;
+      ctx.strokeStyle = '#31522d';
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(bx, S * 0.96);
+      ctx.quadraticCurveTo(cx, cy, tx, ty);
+      ctx.stroke();
+      for (let k = 0; k < 10; k++) {
+        const t = 0.16 + (k / 10) * 0.60;
+        const omt = 1 - t;
+        const lx = omt * omt * bx + 2 * omt * t * cx + t * t * tx;
+        const ly = omt * omt * S * 0.96 + 2 * omt * t * cy + t * t * ty;
+        const side = k % 2 === 0 ? 1 : -1;
+        ctx.fillStyle = rng() < 0.5 ? '#2b4f2b' : '#3d6b38';
+        ctx.beginPath();
+        ctx.ellipse(lx + side * 6, ly - 2, 7.5, 2.5, side * -0.55, 0, TAU);
+        ctx.fill();
+      }
+      const col = palette[s % palette.length];
+      for (let b = 0; b < 5; b++) {
+        const t = 0.58 + (b / 5) * 0.40;
+        const omt = 1 - t;
+        const fx = omt * omt * bx + 2 * omt * t * cx + t * t * tx + (rng() - 0.5) * 10;
+        const fy = omt * omt * S * 0.96 + 2 * omt * t * cy + t * t * ty + (rng() - 0.5) * 8;
+        const pr = 3.8 + rng() * 2.8;
+        ctx.fillStyle = col;
+        for (let p = 0; p < 5; p++) {
+          const pa = (p / 5) * TAU + rng() * 0.4;
+          ctx.beginPath();
+          ctx.ellipse(fx + Math.cos(pa) * pr * 0.65, fy + Math.sin(pa) * pr * 0.65, pr * 0.62, pr * 0.38, pa, 0, TAU);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#f2da8c';
+        ctx.beginPath();
+        ctx.arc(fx, fy, 1.8, 0, TAU);
+        ctx.fill();
+      }
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  // 2) Coastal boulder shrub & sword-fern bush texture
+  const makeShrubTex = () => {
+    const S = 256;
+    const [c, ctx] = makeCanvas(S);
+    const rng = rngFor(0x5b37);
+    ctx.clearRect(0, 0, S, S);
+    for (let i = 0; i < 140; i++) {
+      const ang = rng() * TAU;
+      const rad = Math.pow(rng(), 0.62);
+      const x = S * 0.5 + Math.cos(ang) * rad * S * 0.42;
+      const y = S * 0.56 + Math.sin(ang) * rad * S * 0.36;
+      if (y > S * 0.93 || y < S * 0.12) continue;
+      const d = 1 - rad * 0.42;
+      ctx.fillStyle = `rgba(${Math.round((24 + rng() * 24) * d)},${Math.round((58 + rng() * 44) * d)},${Math.round((30 + rng() * 22) * d)},0.95)`;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.rotate(rng() * Math.PI);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 6.5 + rng() * 8.5, 3.0 + rng() * 4.2, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+    for (let i = 0; i < 20; i++) {
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(186,154,224,0.82)' : i % 3 === 1 ? 'rgba(236,196,92,0.80)' : 'rgba(236,142,126,0.78)';
+      ctx.beginPath();
+      ctx.arc(S * (0.22 + rng() * 0.56), S * (0.24 + rng() * 0.44), 2.1 + rng() * 1.8, 0, TAU);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+
+  const rng = rngFor(0x9f21b);
+  const dummy = new THREE.Object3D();
+  const cTmp = new THREE.Color();
+
+  // Sample exact anchor points along the sculpted refuge boulder shoulders, upper crown, cave rim & cove rock edges
+  const shrubSpots = [];
+  const flowerSpotsA = [];
+  const flowerSpotsB = [];
+
+  const isPathClear = (x, y, z) => {
+    // Keep cave mouth, mid balcony, stairs & burlap terrace walkways 100% open & free of floating flora
+    if (x > 20.3 && x < 23.2 && z > 2.4 && z < 11.2 && y > 8.2 && y < 11.9) return false;
+    if (x > 16.0 && x < 20.6 && z > 0.0 && z < 11.4 && y > 7.4 && y < 12.2) return false;
+    return true;
+  };
+
+  // A) Clinging shrubs & wildflowers along the giant refuge boulder's mossy ledges & crown (y = 9.0 .. 18.0 m!)
+  for (let i = 0; i < 240; i++) {
+    const t = randRange(rng, 0.36, 0.99);
+    const prof = sampleBoulderProfile(t);
+    const a = rng() * TAU;
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    const n =
+      (fbm2(ca * 2.2 + t * 3.9 + 4.3, sa * 2.2 - t * 3.1 - 2.1, 4) - 0.5) * 0.44 +
+      Math.sin(a * 3 + t * 3.1 + 0.4) * 0.055;
+    const rScale = t > 0.88 ? randRange(rng, 0.25, 0.82) : 0.90;
+    const x = prof.cx + ca * prof.rx * (1 + n) * rScale + Math.sin(t * 3.1) * 0.2;
+    const z = prof.cz + sa * prof.rz * (1 + n * 0.86) * rScale + Math.cos(t * 2.2 + 1.4) * 0.14;
+    const y = prof.y;
+    if (!isPathClear(x, y, z)) continue;
+
+    if (rng() < 0.54) {
+      shrubSpots.push({ x, y: y - 0.18, z, sc: randRange(rng, 0.55, 1.25), rotY: rng() * TAU, tilt: randRange(rng, -0.18, 0.18) });
+    } else if (t > 0.74 || y < 12.2) {
+      const target = rng() < 0.5 ? flowerSpotsA : flowerSpotsB;
+      target.push({ x, y: y - 0.14, z, sc: randRange(rng, 0.48, 0.95), rotY: rng() * TAU });
+    }
+  }
+
+  // B) Curated scenic flower & shrub clusters strictly grounded on real basalt rock crevices & dry sand edges!
+  const curatedSpots = [
+    // Flanking the solid refuge boulder face right behind the burlap canopy terrace (y = 11.6 .. 13.6)
+    [20.25, 11.65, 5.75], [20.65, 12.15, 5.85], [21.35, 11.95, 5.85], [22.15, 11.85, 5.80],
+    [19.85, 12.45, 5.65], [20.90, 12.80, 5.45], [21.95, 12.50, 5.65], [22.80, 11.55, 5.75],
+    // Framing the banana-leaf shelter stone base & bridge landing rocks (y = 7.75 .. 9.15)
+    [15.35, 7.80, 0.85], [15.65, 7.82, 5.45], [15.95, 7.80, 6.05], [16.55, 8.05, 0.35],
+    [17.65, 8.05, 0.25], [19.45, 8.35, 0.30], [20.25, 9.05, 0.65], [15.45, 7.72, 1.65],
+    // Grounded coastal wildflowers rooted directly in the fine sand & rock fringe at the base of the cliff!
+    [18.15, refugeSandHeightAt(18.15, 14.35), 14.35],
+    [19.55, refugeSandHeightAt(19.55, 14.05), 14.05],
+    [20.85, refugeSandHeightAt(20.85, 12.65), 12.65],
+    [21.45, refugeSandHeightAt(21.45, 11.20), 11.20],
+    [17.05, refugeSandHeightAt(17.05, 14.65), 14.65],
+  ];
+  for (let i = 0; i < curatedSpots.length; i++) {
+    const [cx, cy, cz] = curatedSpots[i];
+    if (i % 3 === 0) {
+      shrubSpots.push({ x: cx, y: cy - 0.08, z: cz, sc: randRange(rng, 0.55, 0.98), rotY: rng() * TAU, tilt: randRange(rng, -0.1, 0.1) });
+    }
+    const target = i % 2 === 0 ? flowerSpotsA : flowerSpotsB;
+    target.push({ x: cx + randRange(rng, -0.22, 0.22), y: cy - 0.04, z: cz + randRange(rng, -0.22, 0.22), sc: randRange(rng, 0.58, 1.02), rotY: rng() * TAU });
+  }
+
+  // Build InstancedMeshes (only 3 GPU draw calls!)
+  if (shrubSpots.length) {
+    const shrubGeo = makeCrossCard(1.25, 0.96, 3);
+    const shrubMat = patchSway(
+      new THREE.MeshLambertMaterial({
+        map: makeShrubTex(),
+        alphaTest: 0.36,
+        color: '#82a684',
+        side: THREE.DoubleSide,
+      }),
+      0.08,
+      2.1
+    );
+    const inst = new THREE.InstancedMesh(shrubGeo, shrubMat, shrubSpots.length);
+    for (let i = 0; i < shrubSpots.length; i++) {
+      const s = shrubSpots[i];
+      dummy.position.set(s.x, s.y, s.z);
+      dummy.rotation.set(s.tilt, s.rotY, s.tilt * 0.6);
+      dummy.scale.setScalar(s.sc);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+      const b = randRange(rng, 0.78, 1.18);
+      cTmp.setRGB(0.84 * b, 0.98 * b, 0.84 * b);
+      inst.setColorAt(i, cTmp);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    floraGrp.add(inst);
+  }
+
+  const flGeo = makeCrossCard(0.72, 0.68, 3);
+  const flDefs = [
+    {
+      spots: flowerSpotsA,
+      seed: 0x1145,
+      pal: ['rgba(244,238,220,0.96)', 'rgba(186,154,230,0.95)', 'rgba(246,208,92,0.96)'],
+    },
+    {
+      spots: flowerSpotsB,
+      seed: 0x2289,
+      pal: ['rgba(128,174,242,0.96)', 'rgba(238,136,118,0.95)', 'rgba(228,134,182,0.95)'],
+    },
+  ];
+  for (const fd of flDefs) {
+    if (!fd.spots.length) continue;
+    const mat = patchSway(
+      new THREE.MeshStandardMaterial({
+        map: makeFlowerTex(fd.seed, fd.pal),
+        alphaTest: 0.34,
+        color: '#d4ddd2',
+        roughness: 0.64,
+        metalness: 0.02,
+        side: THREE.DoubleSide,
+        envMapIntensity: 0.62,
+      }),
+      0.09,
+      2.6
+    );
+    const inst = new THREE.InstancedMesh(flGeo, mat, fd.spots.length);
+    for (let i = 0; i < fd.spots.length; i++) {
+      const fl = fd.spots[i];
+      dummy.position.set(fl.x, fl.y, fl.z);
+      dummy.rotation.set(randRange(rng, -0.1, 0.1), fl.rotY, randRange(rng, -0.1, 0.1));
+      dummy.scale.setScalar(fl.sc);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+      const br = randRange(rng, 0.85, 1.18);
+      cTmp.setRGB(br, br, br);
+      inst.setColorAt(i, cTmp);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    floraGrp.add(inst);
+  }
+
+  return {
+    update(time, wind) {
+      windU.uTime.value = time;
+      windU.uWind.value = wind;
+    },
+  };
+}
+
 
 
