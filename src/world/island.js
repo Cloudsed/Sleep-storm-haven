@@ -315,16 +315,16 @@ export class StormIsland {
   #buildSandyCove() {
     const width = 23.0;
     const depth = 21.5;
-    const segX = 88;
-    const segZ = 82;
+    const segX = 112;
+    const segZ = 104;
     const geo = new THREE.PlaneGeometry(width, depth, segX, segZ);
     geo.rotateX(-Math.PI / 2);
     const pos = geo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
     const col = new THREE.Color();
-    const dryCol = new THREE.Color('#d6c09d');
-    const dampCol = new THREE.Color('#756650');
-    const wetCol = new THREE.Color('#252827');
+    const dryCol = new THREE.Color('#d2bc9a');
+    const dampCol = new THREE.Color('#7f6e57');
+    const wetCol = new THREE.Color('#323432');
 
     // Center plane at (0, 0, 3.25) so z covers [-7.5, +14.0]
     const offsetZ = 3.25;
@@ -410,6 +410,59 @@ export class StormIsland {
       beachPuddles.add(pMesh);
     }
     this.group.add(beachPuddles);
+
+    // Coastal beach micro-detail: 170 instanced wave-worn basalt pebbles & wet tidal gravel
+    // using the photoreal CC0 triplanar coastal rock shader (zero flat low-poly grey balls!)
+    const pebRng = mulberry32(4817);
+    const pebGeo = new THREE.IcosahedronGeometry(1, 2);
+    const pp = pebGeo.attributes.position;
+    const pebVCols = new Float32Array(pp.count * 3);
+    for (let i = 0; i < pp.count; i++) {
+      const vx = pp.getX(i);
+      const vy = pp.getY(i);
+      const vz = pp.getZ(i);
+      const n = 0.82 + 0.30 * fbm2(vx * 2.4 + 1.3, vz * 2.4 - 0.9, 2);
+      pp.setXYZ(i, vx * n, vy * n * 0.48, vz * n);
+      pebVCols[i * 3] = 0.78;
+      pebVCols[i * 3 + 1] = 0.79;
+      pebVCols[i * 3 + 2] = 0.80;
+    }
+    pebGeo.setAttribute('color', new THREE.BufferAttribute(pebVCols, 3));
+    pebGeo.computeVertexNormals();
+    const pebSpots = [];
+    for (let i = 0; i < 165; i++) {
+      const px = randRange(pebRng, -6.2, 5.8);
+      const pz = i < 115 ? randRange(pebRng, 4.1, 8.6) : randRange(pebRng, -1.6, 4.2);
+      const py = beachHeightAt(px, pz);
+      if (py < 0.02 || py > 1.72) continue;
+      if (Math.hypot(px - BEACH_COVE.chair.x, pz - BEACH_COVE.chair.z) < 0.95) continue;
+      const sc = randRange(pebRng, 0.04, 0.145);
+      pebSpots.push({ px, py, pz, sc, ry: pebRng() * Math.PI * 2 });
+    }
+    if (pebSpots.length) {
+      const pebMesh = new THREE.InstancedMesh(pebGeo, this.materials.rock, pebSpots.length);
+      pebMesh.name = 'beach-tidal-pebbles';
+      pebMesh.receiveShadow = true;
+      const m = new THREE.Matrix4();
+      const q = new THREE.Quaternion();
+      const e = new THREE.Euler();
+      const s = new THREE.Vector3();
+      const pCol = new THREE.Color();
+      for (let i = 0; i < pebSpots.length; i++) {
+        const b = pebSpots[i];
+        e.set((pebRng() - 0.5) * 0.32, b.ry, (pebRng() - 0.5) * 0.32);
+        q.setFromEuler(e);
+        s.set(b.sc * randRange(pebRng, 0.9, 1.55), b.sc * randRange(pebRng, 0.48, 0.85), b.sc * randRange(pebRng, 0.85, 1.4));
+        m.compose(new THREE.Vector3(b.px, b.py - b.sc * 0.06, b.pz), q, s);
+        pebMesh.setMatrixAt(i, m);
+        const g = randRange(pebRng, 0.62, 1.05);
+        pCol.setRGB(g * 0.98, g * 0.99, g * 1.02);
+        pebMesh.setColorAt(i, pCol);
+      }
+      pebMesh.instanceMatrix.needsUpdate = true;
+      if (pebMesh.instanceColor) pebMesh.instanceColor.needsUpdate = true;
+      this.group.add(pebMesh);
+    }
   }
 
   #buildOutcrops() {

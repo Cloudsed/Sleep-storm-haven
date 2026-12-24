@@ -153,6 +153,9 @@ const RAIN_COMMON = /* glsl */ `
   uniform vec3 uSplashColor;
   uniform vec3 uLampColor;
   uniform vec3 uFlashColor;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunTint;
+  uniform float uSunRimGain;
   uniform vec3 uLampPos;
   uniform vec3 uLampPos2;
   uniform vec3 uLampPos3;
@@ -554,6 +557,11 @@ const RAIN_VERT = /* glsl */ `
     vAlpha = LAYER_ALPHA * density * brightness * (1.0 - shield) * verticalEdge * lateralEdge * radialFade * nearFade;
 
     vec3 col = uDropColor * (0.52 + 0.78 * aSeed.y);
+    // Low-angle twilight / daylight sky-scatter rim light on rain streaks looking toward the sun!
+    vec3 toDrop = normalize(worldPos - uCamPos + vec3(0.0001));
+    float sunRim = pow(max(dot(toDrop, uSunDir), 0.0), 2.8) * uSunRimGain;
+    col = mix(col, uSunTint * (0.85 + 0.45 * aSeed.y), clamp(sunRim * 0.65, 0.0, 0.62));
+    col += uSunTint * sunRim * 0.24;
     col = mix(col, uLampColor * 1.28, clamp(warm * 1.15, 0.0, 0.90));
     col += uFlashColor * uFlash * (0.40 + 1.15 * aSeed.y);
     vColor = col;
@@ -1140,6 +1148,9 @@ export class StormRain {
       uLighthouseY: {
         value: new THREE.Vector2(HEADLAND.lighthouse.plinthY - 0.3, HEADLAND.lighthouse.galleryY + HEADLAND.lighthouse.lanternHeight + 0.2),
       },
+      uSunDir: { value: new THREE.Vector3(-0.22, 0.34, 0.91).normalize() },
+      uSunTint: { value: new THREE.Color('#8cb4cc') },
+      uSunRimGain: { value: 0.14 },
     };
     // Kept for callers that used to reach into the material uniforms.
     this.uniforms = this.shared;

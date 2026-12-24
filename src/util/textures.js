@@ -2481,25 +2481,42 @@ function paintSand(seed = 617) {
   const bImg = bCtx.createImageData(size, size);
   const rImg = rCtx.createImageData(size, size);
   const rng = mulberry32(seed);
-  const macroField = noiseField(size, 6, 4, seed, 0.54);
-  const fineField = noiseField(size, 22, 3, seed + 29, 0.56);
+  const macroField = noiseField(size, 6, 4, seed, 0.56);
+  const midField = noiseField(size, 18, 3, seed + 29, 0.58);
+  const fineField = noiseField(size, 48, 2, seed + 73, 0.60);
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const u = x / size;
       const v = y / size;
       const pIdx = y * size + x;
-      const ripple = Math.sin(v * Math.PI * 16 + Math.sin(u * Math.PI * 4 + seed) * 1.4) * 0.5 + 0.5;
-      const macro = macroField[pIdx] * 0.65 + fineField[pIdx] * 0.35;
+      const ph = v * Math.PI * 20 + Math.sin(u * Math.PI * 4 + seed) * 1.55 + (macroField[pIdx] - 0.5) * 2.2;
+      // Asymmetric coastal sand ripple profile
+      const ripple = (Math.sin(ph) + 0.30 * Math.sin(2 * ph - 0.65)) * 0.38 + 0.5;
+      const macro = macroField[pIdx] * 0.52 + midField[pIdx] * 0.30 + fineField[pIdx] * 0.18;
       const grain = rng();
-      const speck = grain > 0.965 ? -0.18 : grain < 0.03 ? 0.14 : (grain - 0.5) * 0.11;
-      const h = clamp(0.45 + (ripple - 0.5) * 0.24 + (macro - 0.5) * 0.28 + speck, 0, 1);
+      const isDarkMineral = grain > 0.94;
+      const isShellFlecks = grain < 0.045;
+      const speck = isDarkMineral ? -0.26 : isShellFlecks ? 0.20 : (grain - 0.5) * 0.18;
+      const h = clamp(0.46 + (ripple - 0.5) * 0.32 + (macro - 0.5) * 0.30 + speck, 0, 1);
 
       const idx = pIdx * 4;
-      const tone = 0.84 + (h - 0.5) * 0.34;
-      cImg.data[idx] = clamp(Math.round(218 * tone), 0, 255);
-      cImg.data[idx + 1] = clamp(Math.round(199 * tone), 0, 255);
-      cImg.data[idx + 2] = clamp(Math.round(166 * tone), 0, 255);
+      const tone = 0.80 + (h - 0.5) * 0.42;
+      let r = 216 * tone;
+      let g = 197 * tone;
+      let b = 164 * tone;
+      if (isDarkMineral) {
+        r *= 0.46;
+        g *= 0.47;
+        b *= 0.50;
+      } else if (isShellFlecks) {
+        r = Math.min(242, r * 1.12);
+        g = Math.min(236, g * 1.12);
+        b = Math.min(224, b * 1.14);
+      }
+      cImg.data[idx] = clamp(Math.round(r), 0, 255);
+      cImg.data[idx + 1] = clamp(Math.round(g), 0, 255);
+      cImg.data[idx + 2] = clamp(Math.round(b), 0, 255);
       cImg.data[idx + 3] = 255;
 
       const bv = clamp(Math.round(h * 255), 0, 255);
@@ -2508,7 +2525,7 @@ function paintSand(seed = 617) {
       bImg.data[idx + 2] = bv;
       bImg.data[idx + 3] = 255;
 
-      const rv = clamp(Math.round((0.86 + (0.5 - ripple) * 0.08 + (grain - 0.5) * 0.06) * 255), 140, 255);
+      const rv = clamp(Math.round((0.91 + (0.5 - ripple) * 0.06 + (grain - 0.5) * 0.08) * 255), 185, 255);
       rImg.data[idx] = rv;
       rImg.data[idx + 1] = rv;
       rImg.data[idx + 2] = rv;

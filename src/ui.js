@@ -28,7 +28,7 @@ const SLEEP_PRESETS = {
 };
 
 export class UI {
-  constructor({ onEnter, onScene, onToggleMute, onHelp, onMixerOpen, onMixerChange, onSleepTimer, onToggleDim }) {
+  constructor({ onEnter, onScene, onToggleMute, onHelp, onMixerOpen, onMixerChange, onSleepTimer, onToggleDim, onTimeOfDay }) {
     this.onEnter = onEnter;
     this.onScene = onScene;
     this.onToggleMute = onToggleMute;
@@ -37,6 +37,7 @@ export class UI {
     this.onMixerChange = onMixerChange;
     this.onSleepTimer = onSleepTimer;
     this.onToggleDim = onToggleDim;
+    this.onTimeOfDay = onTimeOfDay;
 
     this.boot = document.getElementById('boot');
     this.hud = document.getElementById('hud');
@@ -54,6 +55,10 @@ export class UI {
     this.markerIndex = document.getElementById('marker-index');
     this.markerName = document.getElementById('marker-name');
     this.mixerBtn = document.getElementById('btn-mixer');
+    this.todSwitcher = document.getElementById('tod-switcher');
+    this.todClock = document.getElementById('tod-clock');
+    this.todBar = document.getElementById('tod-bar');
+    this.todButtons = [...document.querySelectorAll('.tod-btn')];
     this.dimBtn = document.getElementById('btn-dim');
     this.timerBadge = document.getElementById('timer-badge');
     this.audioBtn = document.getElementById('btn-audio');
@@ -94,6 +99,12 @@ export class UI {
 
     this.mixerBtn?.addEventListener('click', () => this.toggleMixer());
     this.mixerClose?.addEventListener('click', () => this.closeMixer());
+    for (const btn of this.todButtons) {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.onTimeOfDay?.(btn.dataset.tod);
+      });
+    }
     this.dimBtn?.addEventListener('click', () => this.onToggleDim?.());
     this.mixerDimBtn?.addEventListener('click', () => this.onToggleDim?.());
 
@@ -318,6 +329,21 @@ export class UI {
     this.dimBtn?.classList.toggle('is-active', !!active);
     this.mixerDimBtn?.classList.toggle('is-active', !!active);
     if (this.mixerDimState) this.mixerDimState.textContent = active ? '已开启' : '关闭';
+  }
+
+  setTimeOfDay(mode, { animating = false, progress = 1, clockText = null } = {}) {
+    for (const btn of this.todButtons) {
+      btn.classList.toggle('is-active', btn.dataset.tod === mode);
+    }
+    if (this.todSwitcher) {
+      this.todSwitcher.classList.toggle('is-shifting', !!animating);
+    }
+    if (this.todClock && clockText) {
+      this.todClock.textContent = clockText;
+    }
+    if (this.todBar) {
+      this.todBar.style.transform = `scaleX(${animating ? Math.max(0.02, Math.min(1, progress)) : 0})`;
+    }
   }
 
   updateSleepTimer(remainingSec, active) {

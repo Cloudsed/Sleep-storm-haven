@@ -4701,16 +4701,16 @@ function buildRefugeSandCoveAndStairs(bag, group, materials, rng) {
   const C = REFUGE_RAFT_COVE;
   const FY = C.floorY;
 
-  // 1) Spacious sculpted crescent fine-sand beach cove mesh (72×72) with deep -1.85 m boat basin on the west!
-  const seg = 72;
-  const minX = 10.0, maxX = 23.6, minZ = 4.2, maxZ = 17.8;
+  // 1) High-detail sculpted organic coastal fine-sand cove (96×96) with natural scalloped shoreline & deep -1.85 m boat basin!
+  const seg = 96;
+  const minX = 10.0, maxX = 23.8, minZ = 4.2, maxZ = 18.0;
   const pos = [];
   const uvs = [];
   const cols = [];
   const idx = [];
-  const dryCol = new THREE.Color('#e6d2ae');
-  const dampCol = new THREE.Color('#a49173');
-  const wetCol = new THREE.Color('#3b3c37');
+  const dryCol = new THREE.Color('#dcc8a4');
+  const dampCol = new THREE.Color('#968368');
+  const wetCol = new THREE.Color('#3c3e3b');
   const tmp = new THREE.Color();
   for (let iz = 0; iz <= seg; iz++) {
     const vz = iz / seg;
@@ -4719,15 +4719,17 @@ function buildRefugeSandCoveAndStairs(bag, group, materials, rng) {
       const vx = ix / seg;
       const x = lerp(minX, maxX, vx);
       const baseH = refugeSandHeightAt(x, z);
-      const micro = (fbm2(x * 1.4 + 9.2, z * 1.4 - 3.7, 3) - 0.5) * 0.042;
-      const y = baseH + micro;
+      const micro = (fbm2(x * 1.35 + 9.2, z * 1.35 - 3.7, 3) - 0.5) * 0.068;
+      const rippleMask = clamp((baseH - 0.35) / 0.65, 0, 1);
+      const ripple = Math.sin(z * 2.8 + x * 0.9 + Math.sin(x * 0.7) * 1.2) * 0.018 * rippleMask;
+      const y = baseH + micro + ripple;
       pos.push(x, y, z);
       uvs.push((x - minX) * 0.55, (z - minZ) * 0.55);
-      // Warm dry golden fine sand across the spacious cove, darker wet sand toward waterline & deep basin
-      const dryWeight = clamp((y - 0.62) / 0.52, 0, 1);
+      // Warm dry matte fine sand across the sheltered cove, darkening naturally toward waterline & basin
+      const dryWeight = clamp((y - 0.72) / 0.48, 0, 1);
       const wetWeight = clamp((0.68 - y) / 0.85, 0, 1);
       tmp.copy(dampCol).lerp(dryCol, dryWeight).lerp(wetCol, wetWeight);
-      const grain = 0.94 + (fbm2(x * 3.1, z * 3.1, 2) - 0.5) * 0.14;
+      const grain = 0.92 + (fbm2(x * 2.8, z * 2.8, 2) - 0.5) * 0.16;
       cols.push(tmp.r * grain, tmp.g * grain, tmp.b * grain);
     }
   }
@@ -4934,6 +4936,76 @@ function buildRefugeSandCoveAndStairs(bag, group, materials, rng) {
       moss: peakY < 1.2 ? 0.12 : 0.38,
       wet: peakY < 1.2 ? 0.95 : 0.65,
     }));
+  }
+
+  // 6) Organic Coastal Shore Armor & Beach Detailing (completely eliminates smooth "sand-ball" edge!):
+  //    Uses photoreal CC0 triplanar coastal basalt material (materials.rock) on sculpted high-detail
+  //    wave-worn shore rocks & pebbles nestled deeply into the scalloped sand rim!
+  const cobGeo = new THREE.IcosahedronGeometry(1, 3);
+  const cp = cobGeo.attributes.position;
+  const cobVCols = new Float32Array(cp.count * 3);
+  for (let i = 0; i < cp.count; i++) {
+    const vx = cp.getX(i), vy = cp.getY(i), vz = cp.getZ(i);
+    const n = 0.78 + 0.36 * fbm2(vx * 2.2 + 4.3, vz * 2.2 - 2.7, 3);
+    cp.setXYZ(i, vx * n, vy * n * 0.52, vz * n);
+    cobVCols[i * 3] = 0.78;
+    cobVCols[i * 3 + 1] = 0.79;
+    cobVCols[i * 3 + 2] = 0.80;
+  }
+  cobGeo.setAttribute('color', new THREE.BufferAttribute(cobVCols, 3));
+  cobGeo.computeVertexNormals();
+
+  const shoreStones = [];
+  // Ring of grounded half-buried dark basalt shore rocks hugging the outer scalloped sand rim
+  for (let i = 0; i < 60; i++) {
+    const ang = (i / 60) * Math.PI * 2 + (rng() - 0.5) * 0.12;
+    const rad = 0.84 + rng() * 0.34;
+    const sx = 18.95 + Math.cos(ang) * 3.45 * rad;
+    const sz = 11.15 + Math.sin(ang) * 4.45 * rad;
+    if (sx < 15.65 && sz > 7.8 && sz < 11.6) continue;
+    if (Math.hypot(sx - C.coveSeat.x, sz - C.coveSeat.z) < 1.45) continue;
+    const sy = refugeSandHeightAt(sx, sz);
+    if (sy < -0.18 || sy > 1.02) continue;
+    const sc = randRange(rng, 0.22, 0.62);
+    shoreStones.push({ x: sx, y: sy, z: sz, sc, big: true });
+  }
+  // 175 scattered coastal pebbles & wet tidal gravel stones across the cove
+  for (let i = 0; i < 175; i++) {
+    const px = randRange(rng, 14.8, 22.8);
+    const pz = randRange(rng, 6.2, 16.4);
+    const py = refugeSandHeightAt(px, pz);
+    if (py < 0.02 || py > 1.32) continue;
+    if (Math.hypot(px - C.coveSeat.x, pz - C.coveSeat.z) < 0.95) continue;
+    const sc = randRange(rng, 0.045, 0.155);
+    shoreStones.push({ x: px, y: py, z: pz, sc, big: false });
+  }
+  if (shoreStones.length) {
+    const stoneInst = new THREE.InstancedMesh(cobGeo, materials.rock, shoreStones.length);
+    stoneInst.name = 'refuge-cove-shore-stones';
+    stoneInst.receiveShadow = true;
+    const mat4 = new THREE.Matrix4();
+    const quat = new THREE.Quaternion();
+    const eul = new THREE.Euler();
+    const scl = new THREE.Vector3();
+    const cTmp = new THREE.Color();
+    for (let i = 0; i < shoreStones.length; i++) {
+      const st = shoreStones[i];
+      eul.set((rng() - 0.5) * 0.42, rng() * Math.PI * 2, (rng() - 0.5) * 0.42);
+      quat.setFromEuler(eul);
+      scl.set(
+        st.sc * randRange(rng, 0.88, 1.55),
+        st.sc * randRange(rng, 0.42, 0.82),
+        st.sc * randRange(rng, 0.85, 1.45)
+      );
+      mat4.compose(new THREE.Vector3(st.x, st.y - st.sc * (st.big ? 0.14 : 0.05), st.z), quat, scl);
+      stoneInst.setMatrixAt(i, mat4);
+      const g = st.big ? randRange(rng, 0.55, 0.86) : randRange(rng, 0.62, 1.04);
+      cTmp.setRGB(g * 0.96, g * 0.99, g * 1.02);
+      stoneInst.setColorAt(i, cTmp);
+    }
+    stoneInst.instanceMatrix.needsUpdate = true;
+    if (stoneInst.instanceColor) stoneInst.instanceColor.needsUpdate = true;
+    group.add(stoneInst);
   }
 
   return { shoreLanternMesh, shoreLight, stairMidLantern, stairMidLight };
@@ -7642,12 +7714,22 @@ function buildRefugeBotanicalFlora(parent) {
 
   const windU = { uTime: { value: 0 }, uWind: { value: 0.8 } };
   const patchSway = (mat, amp = 0.08, freq = 2.4) => {
-    mat.customProgramCacheKey = () => `refuge_flora_sway_${amp}_${freq}`;
+    mat.customProgramCacheKey = () => `refuge_flora_sway_v2_${amp}_${freq}`;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = windU.uTime;
       shader.uniforms.uWind = windU.uWind;
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uWind;')
+        .replace(
+          '#include <common>',
+          `#include <common>
+          uniform float uTime;
+          uniform float uWind;
+          float _rfHash(vec2 p) {
+            p = fract(p * vec2(127.1, 311.7));
+            p += dot(p, p + 34.53);
+            return fract(p.x * p.y);
+          }`
+        )
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
@@ -7656,10 +7738,17 @@ function buildRefugeBotanicalFlora(parent) {
           #ifdef USE_INSTANCING
             _iW = instanceMatrix * _iW;
           #endif
-          float _ph = _iW.x * 0.65 + _iW.z * 0.55;
-          float _sw = sin(uTime * ${freq.toFixed(2)} + _ph) * 0.65 + sin(uTime * ${(freq * 1.9).toFixed(2)} + _ph * 1.7) * 0.35;
+          float _s1 = _rfHash(_iW.xz * 1.17 + vec2(2.3, 7.9));
+          float _s2 = _rfHash(_iW.xz * 1.83 + vec2(9.1, 4.1));
+          float _s3 = _rfHash(_iW.xz * 0.91 + vec2(5.7, 13.3));
+          float _iFreq = mix(0.65, 1.52, _s1);
+          float _ph = _s2 * 6.2831853 + _iW.x * 0.42 + _iW.z * 0.37;
+          float _iAmp = mix(0.58, 1.42, _s3);
+          float _sw = (sin(uTime * ${freq.toFixed(2)} * _iFreq + _ph) * 0.62
+                     + sin(uTime * ${(freq * 1.87).toFixed(2)} * mix(0.74, 1.36, _s3) + _ph * 1.6) * 0.38) * _iAmp;
+          float _swZ = cos(uTime * ${(freq * 0.85).toFixed(2)} * mix(0.70, 1.45, _s2) + _s3 * 6.2831) * _iAmp;
           transformed.x += _sw * _h * _h * ${amp.toFixed(3)} * (0.45 + 0.75 * uWind);
-          transformed.z += cos(uTime * ${(freq * 0.85).toFixed(2)} + _ph) * _h * _h * ${(amp * 0.55).toFixed(3)} * (0.45 + 0.75 * uWind);`
+          transformed.z += _swZ * _h * _h * ${(amp * 0.55).toFixed(3)} * (0.45 + 0.75 * uWind);`
         );
     };
     return mat;

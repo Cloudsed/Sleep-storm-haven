@@ -55,7 +55,9 @@ const fragmentShader = /* glsl */ `
   uniform float uCoverage;
   uniform float uStars;
   uniform float uGlowPower;
+  uniform float uMoonPower;
   uniform float uDay;
+  uniform float uDusk;
   uniform float uWind;
   // Strictly monotone CPU-integrated cloud advection offsets (never multiply
   // uTime by a varying gust/storm — that caused clouds to race, pause, and
@@ -69,8 +71,11 @@ const fragmentShader = /* glsl */ `
   uniform vec3 uCloudDark;
   uniform vec3 uCloudLight;
   uniform vec3 uGlowColor;
+  uniform vec3 uMoonGlowColor;
+  uniform vec3 uDuskWarm;
   uniform vec3 uFlashColor;
   uniform vec3 uGlowDir;
+  uniform vec3 uMoonDir;
   uniform vec3 uFlashDir;
   uniform vec3 uFlashDir2;
   uniform vec3 uFogColor;
@@ -163,8 +168,10 @@ const fragmentShader = /* glsl */ `
     float storm = clamp(uStorm, 0.0, 1.0);
     float cov = clamp(uCoverage, 0.0, 1.0);
     float day = clamp(uDay, 0.0, 1.0);
+    float dusk = clamp(uDusk, 0.0, 1.0);
     float flash = clamp(uFlash, 0.0, 1.5);
     float glowPower = clamp(uGlowPower, 0.0, 2.0);
+    float moonPower = clamp(uMoonPower, 0.0, 2.0);
     float windAmt = clamp(uWind, 0.0, 1.0);
 
     vec2 wind = uWindDir / max(length(uWindDir), 0.0001);
@@ -172,10 +179,19 @@ const fragmentShader = /* glsl */ `
     float lod = mix(0.12, 1.0, smoothstep(0.0, 0.34, upPos));
     float lowBand = exp(-upPos * 5.8);
 
+    // Sun & Moon occupy independent 24-hour celestial positions!
     vec3 glowDir = normalize(uGlowDir);
-    float align = max(dot(dir, glowDir), 0.0);
-    float glowWide = pow(align, 8.0);
-    float glowTight = pow(align, 30.0);
+    vec3 moonDir = normalize(uMoonDir);
+    float sunVis = smoothstep(-0.04, 0.05, glowDir.y);
+    float moonVis = smoothstep(-0.04, 0.05, moonDir.y);
+    float sunAlign = max(dot(dir, glowDir), 0.0);
+    float moonAlign = max(dot(dir, moonDir), 0.0);
+    // Primary directional scattering alignment tracks whichever celestial body is above the horizon
+    float align = max(sunAlign * sunVis, moonAlign * moonVis * (1.0 - 0.65 * day));
+    float glowWide = pow(sunAlign, 8.0) * sunVis;
+    float glowTight = pow(sunAlign, 30.0) * sunVis;
+    float moonWide = pow(moonAlign, 8.0) * moonVis;
+    float moonTight = pow(moonAlign, 32.0) * moonVis;
     float flashSpotA = pow(max(dot(dir, normalize(uFlashDir)), 0.0), 2.5);
     float flashSpotB = pow(max(dot(dir, normalize(uFlashDir2)), 0.0), 3.0);
     float flashSpot = flashSpotA + 0.55 * flashSpotB;
@@ -196,20 +212,34 @@ const fragmentShader = /* glsl */ `
     float azimuthVar = vnoise(cir * 2.1 + vec2(3.2, 8.4));
 
     // ------------------------------------------------------------------ base
-    // Storm gradient: black overhead, a thin airglow band on the horizon. Dawn
-    // keeps a hot amber band low down and goes cool blue-grey above ~20 deg.
+    // Storm gradient: black overhead, a thin airglow band on the horizon.
+    // Solitary dusk paints a low molten-copper / burnt-rose twilight band beneath
+    // a deep bruised indigo storm vault so solitude & scale feel truly cinematic.
     float gradT = smoothstep(-0.03, 0.40, up);
-    vec3 sky = mix(uHorizon, uZenith, pow(gradT, 0.92));
+    vec3 sky = mix(uHorizon, uZenith, pow(gradT, mix(0.92, 0.72, dusk)));
     sky += uHorizon * (0.26 + 0.12 * storm) * exp(-upPos * (8.0 + 5.0 * day));
+    if (dusk > 0.005) {
+      float duskHorizonBand = exp(-upPos * 14.5) * smoothstep(-0.02, 0.025, up);
+      float duskMidBand = exp(-pow((upPos - 0.062) * 11.5, 2.0));
+      float sunAz = pow(max(dot(normalize(vec2(dir.x, dir.z) + vec2(0.0001)), normalize(vec2(glowDir.x, glowDir.z) + vec2(0.0001))), 0.0), 2.8);
+      sky += uDuskWarm * duskHorizonBand * (0.28 + 0.82 * sunAz) * dusk;
+      sky += mix(uHorizon, uDuskWarm, 0.48) * duskMidBand * (0.08 + 0.36 * pow(align, 2.2)) * dusk;
+      // Deep bruised indigo contrast high overhead for solitary twilight drama
+      sky = mix(sky, uZenith * vec3(0.76, 0.88, 1.32), smoothstep(0.11, 0.52, upPos) * dusk * 0.66);
+    }
     sky *= mix(1.0, 0.55, smoothstep(0.08, 0.85, upPos) * storm);
-    sky += uGlowColor * day * pow(align, 7.0) * 0.12;
+    sky += uGlowColor * (day * 0.12 + dusk * 0.24) * pow(align, 5.5);
 
-    // Hidden moon / rising sun: a broad stain of light through the squall plus a
-    // small hard disc that only shows where the deck actually tears open.
-    float halo = glowWide * 0.15 + glowTight * 0.52;
-    sky += uGlowColor * halo * (0.16 + 0.30 * glowPower) * (0.55 + 0.45 * day);
-    float disc = smoothstep(0.99966, 0.99995, align);
-    sky += uGlowColor * disc * (0.30 + 0.58 * glowPower);
+    // Separate physical Sun & Moon discs + atmospheric halos (each clipped cleanly at the horizon!)
+    float sunHalo = glowWide * 0.16 + glowTight * 0.52;
+    sky += uGlowColor * sunHalo * (0.14 + 0.36 * glowPower) * (0.55 + 0.45 * max(day, dusk * 1.15)) * sunVis;
+    float sunDisc = smoothstep(0.99955, 0.99992, sunAlign) * sunVis * smoothstep(0.0, 0.025, up);
+    sky += uGlowColor * sunDisc * (0.40 + 0.72 * glowPower);
+
+    float moonHalo = moonWide * 0.18 + moonTight * 0.46;
+    sky += uMoonGlowColor * moonHalo * (0.20 + 0.42 * moonPower) * moonVis;
+    float moonDisc = smoothstep(0.99968, 0.99994, moonAlign) * moonVis * smoothstep(0.0, 0.025, up);
+    sky += uMoonGlowColor * moonDisc * (0.35 + 0.65 * moonPower);
 
     // ----------------------------------------------------------------- stars
     // Fading stars, cell-traced straight on the direction vector: no seam.
@@ -327,9 +357,11 @@ const fragmentShader = /* glsl */ `
       float scatterVar = 0.55 + 0.45 * smoothstep(0.22, 0.78, w2);
       float silverLining = softEdge * transmittance * hg * scatterVar * (0.28 + 0.72 * lowBand);
       cloudCol += uCloudLight * silverLining * (0.46 + 0.62 * day);
-      cloudCol += uGlowColor * silverLining * (0.24 + 0.70 * day);
-      cloudCol += uGlowColor * glowWide * (0.045 + 0.14 * day) * (1.0 - thick) * (0.6 + 0.6 * transmittance);
-      cloudCol += uGlowColor * underlit * lightFace * (0.08 + 0.26 * day) * (0.45 + 0.55 * lowBand);
+      cloudCol += uGlowColor * silverLining * (0.24 + 0.70 * day + 0.62 * dusk * lowBand);
+      cloudCol += uDuskWarm * underlit * (0.05 + 0.48 * pow(align, 2.2)) * (0.30 + 0.70 * softEdge) * dusk * pow(lowBand, 1.35);
+      cloudCol = mix(cloudCol, uCloudDark * vec3(0.78, 0.86, 1.18), smoothstep(0.16, 0.55, upPos) * dusk * 0.46);
+      cloudCol += uGlowColor * glowWide * (0.045 + 0.14 * day + 0.14 * dusk) * (1.0 - thick) * (0.6 + 0.6 * transmittance);
+      cloudCol += uGlowColor * underlit * lightFace * (0.08 + 0.26 * day + 0.22 * dusk * lowBand) * (0.45 + 0.55 * lowBand);
       cloudCol += uZenith * day * (0.12 + 0.18 * (1.0 - lightFace)) * (0.45 + 0.55 * det);
 
       float stab = 0.72 * flashSpotA + 0.38 * flashSpotB;
@@ -374,10 +406,11 @@ const fragmentShader = /* glsl */ `
       float vn = fbm3(vec2(cir.x * 11.5 - uVeilPhase * 0.08, cir.y * 11.5 + upPos * 2.4 + uVeilPhase), lod);
       float veil = smoothstep(0.42, 0.76, vn) * lowBand * horizonSeam;
 
-      vec3 veilCol = mix(uHorizon * 0.85, uGlowColor, 0.16 + 0.22 * day);
+      vec3 veilCol = mix(uHorizon * 0.85, uGlowColor, 0.16 + 0.22 * day + 0.28 * dusk);
+      veilCol += uDuskWarm * dusk * (0.14 + 0.32 * pow(align, 1.8));
       veilCol += uGlowColor * (0.16 + 0.26 * day) * pow(align, 2.0);
       veilCol += uFlashColor * flash * 0.24;
-      col = mix(col, veilCol, veil * 0.36);
+      col = mix(col, veilCol, veil * (0.36 + 0.14 * max(day, dusk)));
     }
 
     // ------------------------------------------------------- the break / mist
@@ -465,7 +498,9 @@ export class StormSky {
       uCoverage: { value: DEFAULTS.coverage },
       uStars: { value: DEFAULTS.stars },
       uGlowPower: { value: DEFAULTS.glowPower },
+      uMoonPower: { value: 0.42 },
       uDay: { value: 0 },
+      uDusk: { value: 0 },
       uWind: { value: DEFAULTS.wind },
       uDriftHigh: { value: new THREE.Vector2(0, 0) },
       uDriftMid: { value: new THREE.Vector2(0, 0) },
@@ -476,8 +511,11 @@ export class StormSky {
       uCloudDark: { value: new THREE.Color(DEFAULTS.cloudDark) },
       uCloudLight: { value: new THREE.Color(DEFAULTS.cloudLight) },
       uGlowColor: { value: new THREE.Color(DEFAULTS.glowColor) },
+      uMoonGlowColor: { value: new THREE.Color('#82a9c4') },
+      uDuskWarm: { value: new THREE.Color('#eb7d3c') },
       uFlashColor: { value: new THREE.Color(DEFAULTS.flashColor) },
       uGlowDir: { value: new THREE.Vector3(...DEFAULTS.glowDir).normalize() },
+      uMoonDir: { value: new THREE.Vector3(0.10, 0.77, 0.63).normalize() },
       uFlashDir: { value: new THREE.Vector3(0.05, 0.22, 0.97).normalize() },
       uFlashDir2: { value: new THREE.Vector3(-0.45, 0.30, 0.84).normalize() },
       uFogColor: { value: new THREE.Color(DEFAULTS.fog) },
@@ -503,6 +541,7 @@ export class StormSky {
 
     this.time = 0;
     this.smoothStorm = DEFAULTS.storm;
+    this.timelapseMul = 1.0;
     this.targets = {
       storm: DEFAULTS.storm,
       coverage: DEFAULTS.coverage,
@@ -613,14 +652,14 @@ export class StormSky {
     const stormFactor = 0.55 + 0.65 * this.smoothStorm;
     // Gentle positive gust breath (~0.88..1.12), integrated over dt (never * t!)
     const gustMul = 1.0 + 0.08 * Math.sin(this.time * 0.11 + 1.2) + 0.04 * Math.sin(this.time * 0.27 + 3.4);
-    const baseRate = step * windFactor * stormFactor * gustMul;
+    const baseRate = step * windFactor * stormFactor * gustMul * this.timelapseMul;
     u.uDriftHigh.value.x += wd.x * baseRate * 0.0085;
     u.uDriftHigh.value.y += wd.y * baseRate * 0.0085;
     u.uDriftMid.value.x += wd.x * baseRate * 0.022;
     u.uDriftMid.value.y += wd.y * baseRate * 0.022;
     u.uDriftLow.value.x += wd.x * baseRate * 0.044;
     u.uDriftLow.value.y += wd.y * baseRate * 0.044;
-    u.uVeilPhase.value += step * (0.14 + 0.28 * this.smoothStorm);
+    u.uVeilPhase.value += step * (0.14 + 0.28 * this.smoothStorm) * (1.0 + (this.timelapseMul - 1.0) * 0.45);
 
     const f = clamp(flash, 0, 1.5);
     this.flashCooldown = Math.max(0, this.flashCooldown - dt);
@@ -636,6 +675,10 @@ export class StormSky {
     if (this.scene?.fog?.color) u.uFogColor.value.copy(this.scene.fog.color);
 
     if (camera) this.mesh.position.copy(camera.position);
+  }
+
+  setTimelapseMultiplier(mul = 1.0) {
+    this.timelapseMul = Number.isFinite(mul) ? clamp(mul, 1.0, 8.0) : 1.0;
   }
 
   dispose() {

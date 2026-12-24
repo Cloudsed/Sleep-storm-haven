@@ -207,13 +207,16 @@ export class StormAudio {
       coveEcho: 0.35,
     };
     // Chapter XI: Cliff Lighthouse Headland acoustics (100 m sea cliff gale,
-    // expedition rain-fly tent + crackling campfire, modern glass lighthouse).
+    // expedition rain-fly tent + crackling campfire, modern glass lighthouse,
+    // and density-driven coastal forest rain-on-leaves canopy).
     this._headlandAmount = 0;
     this._headlandProfile = {
       tent: 0.0,
       lighthouse: 0.0,
       fire: 0.0,
       gale: 0.5,
+      forest: 0.0,
+      forestOverhead: 0.0,
     };
 
     // Sleep-grade user soundscape mixer overrides (all neutral at default so
@@ -549,9 +552,9 @@ export class StormAudio {
     let profChanged = false;
     if (profile && typeof profile === 'object') {
       const p = this._headlandProfile;
-      for (const k of ['tent', 'lighthouse', 'fire', 'gale']) {
+      for (const k of ['tent', 'lighthouse', 'fire', 'gale', 'forest', 'forestOverhead']) {
         if (profile[k] !== undefined && Number.isFinite(Number(profile[k]))) {
-          const v = clamp(Number(profile[k]), 0, 2.0);
+          const v = clamp(Number(profile[k]), 0, k === 'forestOverhead' ? 1.0 : 2.0);
           if (Math.abs(v - p[k]) > 0.01) {
             p[k] = v;
             profChanged = true;
@@ -1635,6 +1638,25 @@ export class StormAudio {
       }
     }
 
+    // Headland coastal woods: density-driven rain-on-leaves bursts!
+    // Sparse trees = scattered soft leaf taps; dense woods = rich multi-drop
+    // enveloping canopy patter + heavier secondary branch-to-leaf drips.
+    if (this._headlandAmount > 0.12 && s.rain > 0.08) {
+      const hp = this._headlandProfile;
+      const headForest = this._headlandAmount * clamp(hp.forest, 0, 1.6);
+      if (headForest > 0.05) {
+        const headForestOv = this._headlandAmount * clamp01(hp.forestOverhead);
+        const fLoad = (0.36 + 0.64 * s.rain) * (0.62 + 0.38 * s.storm);
+        const maxDrops = headForest < 0.25 ? 1 : headForest < 0.58 ? 2 : headForest < 0.92 ? 3 : 5;
+        const dropProb = clamp(0.18 + 0.52 * headForest * fLoad, 0, 0.94);
+        for (let d = 0; d < maxDrops; d++) {
+          if (rnd() < dropProb) {
+            this._forestLeafDrop(headForest, headForestOv, 0.006 + d * 0.024 + rnd() * 0.09);
+          }
+        }
+      }
+    }
+
     // Occasional larger gust during heavy weather.
     if (s.storm > 0.45 && rnd() < 0.006 + 0.018 * s.storm) {
       this.rainGust(0.6 + rnd() * 0.7);
@@ -1786,6 +1808,8 @@ export class StormAudio {
     const headLh = headAmt * clamp01(hp.lighthouse);
     const headFire = headAmt * clamp(hp.fire, 0, 1.6);
     const headGale = headAmt * clamp(hp.gale, 0, 1.6);
+    const headForest = headAmt * clamp(hp.forest, 0, 1.6);
+    const headForestOv = headAmt * clamp01(hp.forestOverhead);
     const canopyRoofMute = clamp01(Math.max(leafActivity, glassAmt, tinAmt, burlapAmt, underDeck, raftAmt, headTent, headLh));
     const anyCanopy = clamp01(Math.max(canopyRoofMute, bigCanopy, personal));
     const bridgeAmt = clamp01(this._bridgeAmbience);
@@ -2051,6 +2075,30 @@ export class StormAudio {
     setGain(n.raftCanopyBus, 0.30 * raftAmt * surfMul * raftCanopyWeight);
     setGain(n.raftCanopyPatterGain, 0.56 * pavLoad);
     setGain(n.raftCanopyImpactBus, 0.52 * raftAmt * rainMul * surfMul * raftCanopyWeight);
+
+    // --- Headland Coastal Forest: Density-Driven Rain on Leaves & Wet Bough Rustle ---
+    // Denser woodland canopies thicken the shimmering wet-leaf rain chorus, open up
+    // crisp upper-mid foliage presence, and intensify wind-driven wet needle/leaf rustle.
+    const forestDensCurve = Math.pow(clamp(headForest, 0, 1.5), 1.08);
+    const forestRainLoad = (0.35 + 0.65 * rain) * (0.66 + 0.34 * storm) * rainMul;
+    const forestWarmth = clamp01(m.warmth);
+    const forestLPFreq = (5200 + 3000 * clamp01(headForest * 0.85 + headForestOv * 0.35)) * (1.08 - 0.24 * forestWarmth);
+    set(n.forestFoliageLP.frequency, clamp(forestLPFreq, 3400, 9200));
+    set(n.forestFoliagePeak.gain, 1.6 + 1.8 * clamp01(headForest));
+    setGain(n.forestFoliageBus, 0.72 * forestDensCurve * forestRainLoad * surfMul);
+    setGain(n.forestPatterGain, 0.68 + 0.34 * clamp01(headForest));
+    setGain(n.forestShimmerGain, 0.24 + 0.28 * clamp01(headForest * 0.9 + headForestOv * 0.25));
+
+    const forestRustleFreq = 760 + 460 * wind + 180 * storm;
+    set(n.forestRustleBP.frequency, clamp(forestRustleFreq, 640, 1550));
+    setGain(
+      n.forestRustleBus,
+      0.32 * forestDensCurve * (0.32 + 0.68 * wind) * (0.55 + 0.45 * storm) * seaWindMul
+    );
+    setGain(
+      n.forestImpactBus,
+      (0.56 + 0.48 * clamp01(headForest) + 0.26 * headForestOv) * clamp(headForest, 0, 1.4) * rainMul * surfMul
+    );
   }
 
   /**
@@ -3015,6 +3063,9 @@ export class StormAudio {
     const shoreSplashImpactBus = gain(0);
     const deckPlankBus = gain(0);
     const deckPlankImpactBus = gain(0);
+    const forestFoliageBus = gain(0);
+    const forestRustleBus = gain(0);
+    const forestImpactBus = gain(0);
     const rockEchoGain = gain(0);
     const fireBus = gain();
     const interiorBus = gain();
@@ -3118,6 +3169,9 @@ export class StormAudio {
     shoreSplashImpactBus.connect(mix);
     deckPlankBus.connect(mix);
     deckPlankImpactBus.connect(mix);
+    forestFoliageBus.connect(mix);
+    forestRustleBus.connect(mix);
+    forestImpactBus.connect(mix);
 
     // Coastal back-rock alcove echo: 4-tap prime-spaced diffused stone early
     // reflections (27 / 41 / 59 / 81 ms, stone-damped 250–2150 Hz) creating the
@@ -3210,6 +3264,9 @@ export class StormAudio {
     send(shoreSplashImpactBus, 0.24);
     send(deckPlankBus, 0.20);
     send(deckPlankImpactBus, 0.26);
+    send(forestFoliageBus, 0.16);
+    send(forestRustleBus, 0.18);
+    send(forestImpactBus, 0.19);
     send(umbrellaBus, 0.05);
     send(umbrellaImpactBus, 0.08);
     send(umbrellaMechBus, 0.13);
@@ -3539,6 +3596,63 @@ export class StormAudio {
     raftPatterSnap.connect(raftPatterLP);
     raftPatterLP.connect(raftCanopyPatterGain);
     raftCanopyPatterGain.connect(raftCanopyBus);
+
+    // ---------------------------- headland coastal forest: wet-leaf rain & rustle
+    // Pure broadband wet-foliage canopy shimmer (zero low-mid boxiness or hollow knocks):
+    // dual stereo-decorrelated rainPatter loops + soft pink leaf-wash -> HP 860 Hz ->
+    // organic wet-leaf presence peak @ 2.35 kHz -> density-modulated LP -> forestFoliageBus.
+    const forestFoliageHP = filter('highpass', 860, 0.62);
+    const forestFoliagePeak = filter('peaking', 2350, 0.85);
+    forestFoliagePeak.gain.value = 2.4;
+    const forestFoliageLP = filter('lowpass', 6800, 0.55);
+    const forestPatterGain = gain(0.75);
+    const forestShimmerGain = gain(0.32);
+
+    const forestPatL = startLoop(b.rainPatter, 1.07, 0.19);
+    const forestPatR = startLoop(b.rainPatter, 0.893, 0.63);
+    if (ctx.createStereoPanner) {
+      const fPanL = ctx.createStereoPanner();
+      fPanL.pan.value = -0.68;
+      const fPanR = ctx.createStereoPanner();
+      fPanR.pan.value = 0.68;
+      forestPatL.connect(fPanL);
+      fPanL.connect(forestPatterGain);
+      forestPatR.connect(fPanR);
+      fPanR.connect(forestPatterGain);
+    } else {
+      forestPatL.connect(forestPatterGain);
+      forestPatR.connect(forestPatterGain);
+    }
+    const forestWashA = startLoop(b.pink, 0.94, 0.31);
+    const forestWashB = startLoop(b.pink, 1.08, 0.77);
+    forestWashA.connect(forestShimmerGain);
+    forestWashB.connect(forestShimmerGain);
+    forestPatterGain.connect(forestFoliageHP);
+    forestShimmerGain.connect(forestFoliageHP);
+    forestFoliageHP.connect(forestFoliagePeak);
+    forestFoliagePeak.connect(forestFoliageLP);
+    forestFoliageLP.connect(forestFoliageBus);
+
+    // Wind-driven wet pine-bough & leaf-cluster rustle (gentle breathing coastal canopy sigh)
+    const forestRustleBP = filter('bandpass', 920, 0.62);
+    const forestRustleLP = filter('lowpass', 3600, 0.55);
+    const forestRustleA = startLoop(b.pink, 0.78, 0.42);
+    const forestRustleB = startLoop(b.pink, 1.14, 0.86);
+    if (ctx.createStereoPanner) {
+      const rPanL = ctx.createStereoPanner();
+      rPanL.pan.value = -0.55;
+      const rPanR = ctx.createStereoPanner();
+      rPanR.pan.value = 0.55;
+      forestRustleA.connect(rPanL);
+      rPanL.connect(forestRustleBP);
+      forestRustleB.connect(rPanR);
+      rPanR.connect(forestRustleBP);
+    } else {
+      forestRustleA.connect(forestRustleBP);
+      forestRustleB.connect(forestRustleBP);
+    }
+    forestRustleBP.connect(forestRustleLP);
+    forestRustleLP.connect(forestRustleBus);
 
     // ----------------------------------------- 2nd floor: glass skylight roof
     // Clean high-frequency rigid-glass raindrop patter supporting the real CC0
@@ -3961,6 +4075,14 @@ export class StormAudio {
       shoreSplashImpactBus,
       deckPlankBus,
       deckPlankImpactBus,
+      forestFoliageBus,
+      forestRustleBus,
+      forestImpactBus,
+      forestFoliageLP,
+      forestFoliagePeak,
+      forestPatterGain,
+      forestShimmerGain,
+      forestRustleBP,
       rockEchoGain,
       sampleTinHP,
       sampleTinLP,
@@ -4723,6 +4845,79 @@ export class StormAudio {
     rustle.stop(now + rDur + 0.02);
     nodes.push(rustle, bp, rg);
     sources.push(rustle);
+
+    this._onAllEnded(sources, nodes);
+  }
+
+  /**
+   * Density-scaled individual raindrop hitting wet forest leaves/needles (100% unpitched
+   * broadband transients — crisp leaf micro-slap + soft wet-foliage splash tail + optional
+   * heavier branch-to-leaf secondary drip when directly beneath a tree canopy).
+   * Zero sine oscillators, zero hollow wood/bamboo knocks, zero gurgling sweeps!
+   */
+  _forestLeafDrop(density = 0.6, overhead = 0.0, delayOffset = 0.01) {
+    const ctx = this._ctx;
+    if (!ctx || !this._ready || this._disposed) return;
+    const bus = this._nodes && this._nodes.forestImpactBus;
+    if (!bus) return;
+    const now = ctx.currentTime + Math.max(0.004, delayOffset);
+    // Dense forest surrounds the listener in wide stereo; sparse edge stays softer
+    const spread = 0.52 + 0.42 * clamp01(density);
+    const panner = this._panner(rand(-spread, spread));
+    if (!panner) return;
+    panner.connect(bus);
+    const send = this._gain(0.10 + 0.08 * clamp01(density));
+    panner.connect(send);
+    send.connect(this._nodes.reverbSend);
+    const nodes = [panner, send];
+    const sources = [];
+
+    const isHeavyCanopyDrip = overhead > 0.22 && Math.random() < 0.26 + 0.34 * overhead;
+    const levelScale = (0.55 + 0.45 * clamp01(density)) * (isHeavyCanopyDrip ? 1.28 : 1.0);
+
+    // 1) Crisp wet-leaf / pine-needle micro-slap (pure broadband white noise transient)
+    const slap = ctx.createBufferSource();
+    slap.buffer = this._buffers.white;
+    slap.playbackRate.value = rand(0.86, 1.32);
+    const slapBP = this._filter(
+      'bandpass',
+      isHeavyCanopyDrip ? rand(1050, 2100) : rand(1550, 4100),
+      isHeavyCanopyDrip ? 0.9 : rand(0.95, 1.45)
+    );
+    const sg = this._gain(0.0001);
+    const sDur = isHeavyCanopyDrip ? rand(0.014, 0.026) : rand(0.006, 0.015);
+    sg.gain.setValueAtTime(0.0001, now);
+    sg.gain.linearRampToValueAtTime(rand(0.016, 0.036) * levelScale, now + 0.0014);
+    sg.gain.exponentialRampToValueAtTime(0.0001, now + sDur);
+    slap.connect(slapBP);
+    slapBP.connect(sg);
+    sg.connect(panner);
+    slap.start(now, rand(0, 6));
+    slap.stop(now + sDur + 0.014);
+    nodes.push(slap, slapBP, sg);
+    sources.push(slap);
+
+    // 2) Soft wet-leaf bounce / foliage rustle tail (warm pink noise, zero pitch!)
+    const tail = ctx.createBufferSource();
+    tail.buffer = this._buffers.pink;
+    tail.playbackRate.value = rand(0.85, 1.24);
+    const tailBP = this._filter(
+      'bandpass',
+      isHeavyCanopyDrip ? rand(680, 1550) : rand(920, 2450),
+      0.72
+    );
+    const tg = this._gain(0.0001);
+    const tDur = isHeavyCanopyDrip ? rand(0.032, 0.062) : rand(0.018, 0.044);
+    tg.gain.setValueAtTime(0.0001, now);
+    tg.gain.linearRampToValueAtTime(rand(0.010, 0.024) * levelScale, now + 0.0035);
+    tg.gain.exponentialRampToValueAtTime(0.0001, now + tDur);
+    tail.connect(tailBP);
+    tailBP.connect(tg);
+    tg.connect(panner);
+    tail.start(now, rand(0, 6));
+    tail.stop(now + tDur + 0.018);
+    nodes.push(tail, tailBP, tg);
+    sources.push(tail);
 
     this._onAllEnded(sources, nodes);
   }

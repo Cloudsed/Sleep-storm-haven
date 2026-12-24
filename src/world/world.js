@@ -89,7 +89,8 @@ export class World {
    * startup is super fast; the massive 100 m Cliff Lighthouse Headland loads
    * lazily on demand when walking onto the sky ladder or jumping to Chapter XI!
    */
-  async buildAsync({ includeHeadland = false, onProgress = null, yieldStep = async () => {} } = {}) {
+  async buildAsync({ includeHeadland = true, onProgress = null, yieldStep = async () => {} } = {}) {
+    const lowerScale = includeHeadland ? 0.56 : 1.0;
     const stages = [
       [0.12, '正在调配潮湿材质与环境反射', () => this.#stepMaterials()],
       [0.28, '正在雕琢孤屿礁石与沙滩', () => this.#stepIsland()],
@@ -99,14 +100,30 @@ export class World {
       [1.00, '正在点亮岛上灯火', () => this.#stepFinish()],
     ];
     for (const [p, label, fn] of stages) {
-      onProgress?.(p * 0.92, label);
+      onProgress?.(p * 0.92 * lowerScale, label);
       await yieldStep();
       fn();
-      onProgress?.(p, label);
+      onProgress?.(p * lowerScale, label);
       await yieldStep();
     }
-    if (includeHeadland) {
-      await this.ensureHeadlandLoaded({ yieldStep });
+    if (includeHeadland && !this.headland) {
+      let hlStep = 0;
+      const hl = await createHeadlandAsync(this.materials, this.textures, {
+        includeBridge: false,
+        externalSweepSpot: this.lighthouseSweepSpot,
+        yieldStep,
+        onStatus: (msg) => {
+          hlStep = Math.min(18, hlStep + 1);
+          onProgress?.(0.56 + (hlStep / 18) * 0.42, msg || '正在雕刻百米悬崖与灯塔松林');
+        },
+      });
+      hl.group.visible = true;
+      this.scene.add(hl.group);
+      this.#absorbPointLights(hl.group);
+      this.headland = hl;
+      this.syncLightPool(null);
+      onProgress?.(1.0, '全岛地貌与建筑已就位');
+      await yieldStep();
     }
   }
 

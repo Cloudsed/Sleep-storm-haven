@@ -247,6 +247,7 @@ const fragmentShader = /* glsl */ `
   uniform float uRain;
   uniform float uFlash;
   uniform float uBiolum;
+  uniform float uDusk;
   uniform float uFogDensity;
   uniform float uPixelAngle;
   uniform vec2 uWindDir;
@@ -518,7 +519,7 @@ const fragmentShader = /* glsl */ `
     float sunLum = dot(uMoonColor, LUMA);
     float moonPower = clamp(0.32 + sunLum * 3.0, 0.32, 2.2);
     float sunHeight = clamp(uMoonDir.y, 0.0, 1.0);
-    float lowSun = smoothstep(0.30, 0.72, sunLum) * (1.0 - smoothstep(0.10, 0.45, sunHeight));
+    float lowSun = max(smoothstep(0.30, 0.72, sunLum) * (1.0 - smoothstep(0.10, 0.45, sunHeight)), clamp(uDusk, 0.0, 1.0) * 0.94);
 
     float facing = clamp(N.y, 0.0, 1.0);
     // Deep water base + Beer-Lambert shallow jade-teal sandy cove transmission!
@@ -572,8 +573,13 @@ const fragmentShader = /* glsl */ `
     // lane of glare under the dotted glitter, so it reads as one shimmer
     vec2 viewH = normalize(-V.xz + vec2(0.0001));
     float laneDot = max(dot(viewH, normalize(uMoonDir.xz + vec2(0.0001))), 0.0);
-    float lane = pow(laneDot, 260.0) * 0.16 + pow(laneDot, 24.0) * 0.022;
+    float lane = pow(laneDot, 220.0) * (0.16 + 0.22 * uDusk) + pow(laneDot, 20.0) * (0.022 + 0.042 * uDusk);
     col += uMoonColor * (lowSun * lane * (0.25 + 0.75 * fres) * (0.55 + 0.45 * streakField));
+    if (uDusk > 0.01) {
+      // Melancholic grazing amber-copper rim on steep wind-chopped swells facing the dying sun
+      float duskCrestRim = smoothstep(0.28, 0.92, crest01) * pow(max(dot(N, normalize(uMoonDir + vec3(0.0, 0.14, 0.0))), 0.0), 2.4);
+      col += uMoonColor * duskCrestRim * uDusk * 0.11 * (0.35 + 0.65 * fres);
+    }
 
     // Lightning: the whole cloud deck flashes and the sea answers with a
     // broad cold wash plus a torn field of specular glints.
@@ -720,6 +726,7 @@ export class StormOcean {
     this.time = 0;
     this.smoothStorm = 0.8;
     this.targetStorm = 0.8;
+    this.timelapseMul = 1.0;
     this.lampManual = false;
     this.autoLamp = null;
     this.lampRefIntensity = 1;
@@ -747,6 +754,7 @@ export class StormOcean {
       uRain: { value: 0.8 },
       uFlash: { value: 0 },
       uBiolum: { value: 0 },
+      uDusk: { value: 0 },
       uFogDensity: { value: 0.0045 },
       uPixelAngle: { value: 0.0017 },
       uWindDir: { value: new THREE.Vector2(WIND_DIR.x, WIND_DIR.y) },
@@ -915,8 +923,12 @@ export class StormOcean {
     if (color) this.uniforms.uLampColor.value.copy(color).multiplyScalar(intensity);
   }
 
+  setTimelapseMultiplier(mul = 1.0) {
+    this.timelapseMul = Number.isFinite(mul) ? Math.max(1.0, Math.min(2.5, mul)) : 1.0;
+  }
+
   update(dt, camera, flash, rainAmount = 0.8) {
-    this.time += dt * (0.82 + 0.34 * this.smoothStorm);
+    this.time += dt * (0.82 + 0.34 * this.smoothStorm) * this.timelapseMul;
     this.smoothStorm = damp(this.smoothStorm, this.targetStorm, 1.1, dt);
     const u = this.uniforms;
     u.uTime.value = this.time;

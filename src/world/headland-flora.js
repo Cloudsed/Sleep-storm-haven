@@ -1007,24 +1007,50 @@ function createGrassMaterial(windUniforms) {
         return fract(p.x * p.y);
       }
 
+      float gustNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+
       void main() {
         vH = uv.y;
         vec3 instPos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
-        float seed = hash21(instPos.xz * 0.37);
-        vShade = 0.72 + 0.56 * seed;
+        float s1 = hash21(instPos.xz * 0.73 + vec2(1.3, 7.1));
+        float s2 = hash21(instPos.xz * 1.19 + vec2(9.7, 3.4));
+        float s3 = hash21(instPos.xz * 0.51 + vec2(5.2, 11.8));
+        float s4 = hash21(instPos.xz * 1.67 + vec2(17.1, 2.9));
+        vShade = 0.72 + 0.56 * s1;
 
-        // Traveling storm wind gust wave across the coastal cliff plateau (al-ro / simondev)
-        float gustPhase = uTime * (2.2 + uWind * 1.4) + instPos.x * 0.14 + instPos.z * 0.11;
-        float gust = sin(gustPhase) * 0.55 + sin(gustPhase * 2.13 + seed * 6.28) * 0.28 + 0.42;
-        float flutter = sin(uTime * 8.5 + seed * 31.4 + vH * 3.0) * 0.045;
+        // Localized traveling wind gust pockets (non-uniform waves sweeping organically across the plateau)
+        vec2 gUv1 = instPos.xz * 0.075 + vec2(uTime * (0.48 + uWind * 0.32), -uTime * 0.19);
+        vec2 gUv2 = instPos.xz * 0.195 + vec2(uTime * 0.72, uTime * 0.54);
+        float gustPocket = gustNoise(gUv1) * 0.68 + gustNoise(gUv2) * 0.32;
+
+        // Per-tuft independent frequency, phase, direction & stiffness -> ZERO synchronized group dancing!
+        float instFreq = mix(0.66, 1.52, s1);
+        float instPhase = s2 * 6.2831853;
+        float instAmp = mix(0.58, 1.42, s4);
+        float dirJit = (s3 - 0.5) * 1.10;
+        float localSway = sin(uTime * (1.75 + uWind * 1.05) * instFreq + instPhase) * 0.55
+                        + sin(uTime * (3.15 + uWind * 0.85) * mix(0.75, 1.35, s3) + instPhase * 1.7) * 0.30;
+        float gust = (0.18 + gustPocket * 0.92 + localSway * (0.28 + 0.42 * gustPocket)) * instAmp;
+        float flutter = sin(uTime * mix(6.2, 10.8, s4) + s2 * 37.7 + vH * 3.1) * (0.032 + 0.025 * gustPocket);
 
         vec3 transformed = position;
-        float bend = vH * vH * (0.28 + 0.48 * uWind) * gust;
-        // Dominant sea gale blowing inland (-X, slight +Z)
+        float bend = vH * vH * (0.24 + 0.44 * uWind) * gust;
+        // Dominant sea gale blowing inland (-X, slight +Z) with per-tuft directional swirl
+        float wx = -0.40 * cos(dirJit) - 0.14 * sin(dirJit);
+        float wz =  0.14 * cos(dirJit) - 0.40 * sin(dirJit);
         vec4 worldPos = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
-        worldPos.x -= bend * 0.42 + flutter * vH;
-        worldPos.z += bend * 0.14 + flutter * 0.5 * vH;
-        worldPos.y -= bend * bend * 0.18;
+        worldPos.x += bend * wx + flutter * vH;
+        worldPos.z += bend * wz + flutter * 0.65 * vH;
+        worldPos.y -= min(0.32, bend * bend * 0.16);
 
         vWorldPos = worldPos.xyz;
         gl_Position = projectionMatrix * viewMatrix * worldPos;
@@ -1123,9 +1149,10 @@ function createWildflowerClumpGeometry() {
   return merged;
 }
 
-// Inject lightweight GPU storm-wind sway into foliage/bark materials (with optional non-flipped canopy normals!)
+// Inject lightweight GPU storm-wind sway into foliage/bark materials with organic per-instance
+// desynchronized frequencies, random phases, directional swirl & traveling 2D gust pockets (ZERO group dance!)
 function patchWindSwayMaterial(mat, windUniforms, { amp = 0.26, heightScale = 0.09, freq = 1.6, preserveCanopyNormal = false } = {}) {
-  mat.customProgramCacheKey = () => `wind_${amp.toFixed(2)}_${heightScale.toFixed(2)}_${freq.toFixed(2)}_${preserveCanopyNormal ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `wind_v2_${amp.toFixed(2)}_${heightScale.toFixed(2)}_${freq.toFixed(2)}_${preserveCanopyNormal ? 1 : 0}`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniforms.uTime;
     shader.uniforms.uWindStrength = windUniforms.uWind;
@@ -1134,7 +1161,22 @@ function patchWindSwayMaterial(mat, windUniforms, { amp = 0.26, heightScale = 0.
         '#include <common>',
         `#include <common>
         uniform float uWindTime;
-        uniform float uWindStrength;`
+        uniform float uWindStrength;
+        float _wHash21(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 34.53);
+          return fract(p.x * p.y);
+        }
+        float _wGust2D(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(_wHash21(i), _wHash21(i + vec2(1.0, 0.0)), u.x),
+            mix(_wHash21(i + vec2(0.0, 1.0)), _wHash21(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }`
       )
       .replace(
         '#include <begin_vertex>',
@@ -1142,12 +1184,36 @@ function patchWindSwayMaterial(mat, windUniforms, { amp = 0.26, heightScale = 0.
         vec3 _instW = vec3(0.0);
         #ifdef USE_INSTANCING
           _instW = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+        #else
+          _instW = vec3(modelMatrix[3][0], modelMatrix[3][1], modelMatrix[3][2]);
         #endif
+        float _s1 = _wHash21(_instW.xz * 0.71 + vec2(2.1, 5.7));
+        float _s2 = _wHash21(_instW.xz * 1.13 + vec2(11.3, 4.9));
+        float _s3 = _wHash21(_instW.xz * 0.53 + vec2(8.4, 15.2));
+        float _s4 = _wHash21(_instW.xz * 1.79 + vec2(3.7, 19.1));
         float _wh = max(0.0, position.y * ${heightScale.toFixed(4)});
-        float _wPhase = uWindTime * ${freq.toFixed(2)} + _instW.x * 0.09 + _instW.z * 0.07;
-        float _sway = (sin(_wPhase) * 0.65 + sin(_wPhase * 2.17 + position.x * 0.8) * 0.25 + 0.35) * uWindStrength;
-        transformed.x -= _wh * _wh * ${amp.toFixed(4)} * _sway;
-        transformed.z += _wh * _wh * ${(amp * 0.35).toFixed(4)} * sin(_wPhase * 1.43 + _instW.z * 0.2);`
+        // Organic localized gust pockets drifting across the cliff plateau (different plants bend at different moments!)
+        float _gMain = _wGust2D(_instW.xz * 0.068 + vec2(uWindTime * 0.42, -uWindTime * 0.16));
+        float _gEddy = _wGust2D(_instW.xz * 0.185 + vec2(-uWindTime * 0.34, uWindTime * 0.58));
+        float _gustEnv = 0.26 + 0.74 * (_gMain * 0.68 + _gEddy * 0.32);
+        // Each plant gets its own resonant frequency (0.64x..1.52x), random phase & swirl angle
+        float _iFreq = mix(0.64, 1.52, _s1);
+        float _iPhase = _s2 * 6.2831853;
+        float _iAmp = mix(0.56, 1.44, _s4);
+        float _dirJit = (_s3 - 0.5) * 1.25;
+        float _wPhase = uWindTime * ${freq.toFixed(2)} * _iFreq + _iPhase;
+        float _osc1 = sin(_wPhase);
+        float _osc2 = sin(_wPhase * mix(1.73, 2.41, _s3) + _s4 * 6.2831 + position.x * 1.1);
+        float _oscZ = sin(uWindTime * ${(freq * 0.87).toFixed(2)} * mix(0.70, 1.42, _s2) + _s3 * 6.2831 + position.z * 0.9);
+        float _sway = (_osc1 * 0.52 + _osc2 * 0.24 + 0.32 * _gustEnv) * _gustEnv * _iAmp * uWindStrength;
+        float _lat = _oscZ * 0.48 * _gustEnv * _iAmp * uWindStrength;
+        float _cD = cos(_dirJit);
+        float _sD = sin(_dirJit);
+        float _dx = -_sway * _cD - _lat * _sD;
+        float _dz =  _sway * 0.32 * _cD + _lat * _cD;
+        float _w2 = _wh * _wh * ${amp.toFixed(4)};
+        transformed.x += _w2 * _dx;
+        transformed.z += _w2 * _dz;`
       );
     if (preserveCanopyNormal) {
       // Keep spherical outward canopy normals pointing upward/outward on BOTH sides of DoubleSide needle cards!
@@ -1473,7 +1539,7 @@ function collectMountainCrags(rng) {
  * Shared helper: Adds 3 multi-color coastal wildflower species (~540 clumps across plateau & mountain foothills)
  * + lush 3D wind-sculpted coastal highland shrubs (~220 bushes).
  */
-async function buildWildflowersAndShrubs(floraGroup, windUniforms, rng, isClearPathOrZone, yieldMicro = null) {
+async function buildWildflowersAndShrubs(floraGroup, windUniforms, rng, isClearPathOrZone, yieldMicro = null, outShrubSpots = null) {
   const dummy = new THREE.Object3D();
   const cTmp = new THREE.Color();
 
@@ -1551,7 +1617,7 @@ async function buildWildflowersAndShrubs(floraGroup, windUniforms, rng, isClearP
     windUniforms,
     { amp: 0.14, heightScale: 0.85, freq: 2.05, preserveCanopyNormal: true }
   );
-  const shrubSpots = [];
+  const shrubSpots = Array.isArray(outShrubSpots) ? outShrubSpots : [];
   for (let tries = 0; tries < 2200 && shrubSpots.length < 220; tries++) {
     const isSlope = rng() < 0.56;
     const x = isSlope ? randRange(rng, -258, -184) : randRange(rng, -195, -132.0);
@@ -1596,6 +1662,64 @@ async function buildWildflowersAndShrubs(floraGroup, windUniforms, rng, isClearP
   if (shrubInst.instanceColor) shrubInst.instanceColor.needsUpdate = true;
   floraGroup.add(shrubInst);
   if (yieldMicro) await yieldMicro();
+  return shrubSpots;
+}
+
+/**
+ * Spatial canopy density sampler for realistic "rain hitting dense forest leaves" audio:
+ * denser groves produce thicker overlapping leaf-patter, closer canopy drips, and wind rustle!
+ */
+function createForestCanopySampler(treeSpecs, shrubSpots = []) {
+  // Pack [x, y, z, radius, weight] into a flat Float32Array for <0.01ms zero-GC per-frame queries
+  const items = [];
+  for (const spec of treeSpecs) {
+    for (const p of spec.placements) {
+      // Only include trees reachable near or bordering the walkable plateau/flanks
+      if (p.x < -235 || p.x > -120 || Math.abs(p.z) > 78) continue;
+      items.push(p.x, p.y + 4.8 * p.scale, p.z, 3.8 * p.scale, 1.05 * p.scale);
+    }
+  }
+  if (Array.isArray(shrubSpots)) {
+    for (const s of shrubSpots) {
+      if (s.x < -220 || s.x > -122 || Math.abs(s.z) > 66) continue;
+      items.push(s.x, s.y + 1.1 * s.sy, s.z, 1.6 * s.sx, 0.14 * s.sx);
+    }
+  }
+  const data = new Float32Array(items);
+  const count = data.length / 5;
+
+  return function sampleForestCanopy(px, pz, py = 92) {
+    let rawDensity = 0;
+    let overhead = 0;
+    let nearbyCount = 0;
+    for (let i = 0; i < count; i++) {
+      const o = i * 5;
+      const dx = px - data[o];
+      const dz = pz - data[o + 2];
+      const d2 = dx * dx + dz * dz;
+      if (d2 > 324) continue; // 18 m max acoustic reach (keeps open concrete plinth clearly distinct from dense woods)
+      const rad = data[o + 3];
+      const wt = data[o + 4];
+      const dy = Math.abs(py - data[o + 1]);
+      // Climbing high up the 24m lighthouse naturally softens forest floor leaf proximity to distant canopy murmur
+      const vAtten = 1 / (1 + Math.max(0, dy - 6.5) * 0.11);
+      const sigma = rad * 1.08;
+      const contrib = Math.exp(-d2 / (2 * sigma * sigma)) * wt * vAtten;
+      rawDensity += contrib;
+      if (d2 < rad * rad * 1.55 && dy < 11) {
+        nearbyCount++;
+        const ov = (1 - Math.sqrt(d2) / (rad * 1.25)) * vAtten;
+        if (ov > overhead) overhead = ov;
+      }
+    }
+    // Sharp spatial contrast: bare lighthouse plinth (~0.08..0.18), woodland edge (~0.35..0.55), dense forest (~0.90..1.35!)
+    const density = clamp(1.38 * (1 - Math.exp(-rawDensity * 0.56)), 0, 1.35);
+    return {
+      density,
+      overhead: clamp(overhead, 0, 1),
+      nearbyCount,
+    };
+  };
 }
 
 /**
@@ -1953,7 +2077,7 @@ export async function buildHeadlandFloraAndRocksAsync(parent, { rockBumpMap = nu
   await yieldMicro();
 
   // Micro-slices 9..12: 3 Multi-Color Coastal Wildflower Species + Highland Shrubs
-  await buildWildflowersAndShrubs(floraGroup, windUniforms, rng, isClearPathOrZone, yieldMicro);
+  const shrubSpots = await buildWildflowersAndShrubs(floraGroup, windUniforms, rng, isClearPathOrZone, yieldMicro);
 
   // Micro-slices 10..14: Build ONE Voronoi Stratified Basalt Rock variant per slice!
   const rockMat = new THREE.MeshStandardMaterial({
@@ -2047,13 +2171,15 @@ export async function buildHeadlandFloraAndRocksAsync(parent, { rockBumpMap = nu
   // --- G) Ultra-Lightweight Distant Mountain LOD Pixel-Card Impostors (~420 Cliff Pines + ~820 Scrub/Grass/Heather!) ---
   await buildDistantMountainLODFlora(floraGroup, windUniforms, rng, yieldMicro);
 
+  const sampleForestCanopy = createForestCanopySampler(treeSpecs, shrubSpots);
+
   const update = (time, wind, flash) => {
     windUniforms.uTime.value = time;
     windUniforms.uWind.value = wind;
     windUniforms.uFlash.value = flash;
   };
 
-  return { group: floraGroup, update };
+  return { group: floraGroup, update, sampleForestCanopy };
 }
 
 export function buildHeadlandFloraAndRocks(parent, { rockBumpMap = null } = {}) {
@@ -2284,7 +2410,8 @@ export function buildHeadlandFloraAndRocks(parent, { rockBumpMap = null } = {}) 
   floraGroup.add(fernInst);
 
   // --- D) 3 Multi-Color Coastal Wildflower Species + Wind-Sculpted Highland Shrubs ---
-  buildWildflowersAndShrubs(floraGroup, windUniforms, rng, isClearPathOrZone, null);
+  const shrubSpots = [];
+  buildWildflowersAndShrubs(floraGroup, windUniforms, rng, isClearPathOrZone, null, shrubSpots);
 
   // --- E) Voronoi-Fractured Stratified Basalt Boulders & Mossy Cliff Outcrops (5 variants, ~115 rocks!) ---
   const rockMat = new THREE.MeshStandardMaterial({
@@ -2375,11 +2502,13 @@ export function buildHeadlandFloraAndRocks(parent, { rockBumpMap = null } = {}) 
   // --- G) Ultra-Lightweight Distant Mountain LOD Pixel-Card Impostors (~420 Cliff Pines + ~820 Scrub/Grass/Heather!) ---
   buildDistantMountainLODFlora(floraGroup, windUniforms, rng, null);
 
+  const sampleForestCanopy = createForestCanopySampler(treeSpecs, shrubSpots);
+
   const update = (time, wind, flash) => {
     windUniforms.uTime.value = time;
     windUniforms.uWind.value = wind;
     windUniforms.uFlash.value = flash;
   };
 
-  return { group: floraGroup, update };
+  return { group: floraGroup, update, sampleForestCanopy };
 }

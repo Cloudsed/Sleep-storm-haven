@@ -65,6 +65,13 @@
           <span class="brand-en">STORM HAVEN</span>
         </div>
         <div class="hud-actions">
+          <div id="tod-switcher" class="tod-switcher" role="group" aria-label="时间氛围切换（T）" title="按 24 小时真实天体轨迹平滑延时切换（快捷键 T）">
+            <button class="tod-btn is-active" data-tod="night" type="button"><span class="tod-ico">☾</span>雨夜</button>
+            <button class="tod-btn" data-tod="dusk" type="button"><span class="tod-ico">◐</span>黄昏</button>
+            <button class="tod-btn" data-tod="day" type="button"><span class="tod-ico">☁</span>白昼</button>
+            <span class="tod-clock" id="tod-clock" aria-hidden="true">00:30</span>
+            <span class="tod-bar" id="tod-bar" aria-hidden="true"></span>
+          </div>
           <button id="btn-mixer" class="pill-btn" type="button" title="听雨调音与助眠定时（P）" aria-label="听雨调音">
             <span class="pill-dot"></span>
             <span class="pill-label">调音</span>
@@ -109,7 +116,7 @@
             <span class="scene-num">04</span><span class="scene-name">深渊之邻</span><span class="scene-rule"></span><span class="scene-en">The Abyss</span>
           </button>
           <button class="scene-btn" data-scene="dawn" type="button">
-            <span class="scene-num">05</span><span class="scene-name">雨霁</span><span class="scene-rule"></span><span class="scene-en">After the Rain</span>
+            <span class="scene-num">05</span><span class="scene-name">白昼暴雨</span><span class="scene-rule"></span><span class="scene-en">Daylight Storm</span>
           </button>
           <button class="scene-btn" data-scene="refuge" type="button">
             <span class="scene-num">06</span><span class="scene-name">岩下叶棚</span><span class="scene-rule"></span><span class="scene-en">The Refuge</span>
@@ -137,6 +144,7 @@
           <span><kbd>U</kbd> 大伞</span>
           <span><kbd>G</kbd> 随身小伞</span>
           <span><kbd>P</kbd> 听雨调音</span>
+          <span><kbd>T</kbd> 雨夜/黄昏/白昼</span>
           <span><kbd>N</kbd> 护眼暗屏</span>
           <span><kbd>F</kbd> 手电</span>
           <span><kbd>1</kbd>–<kbd>-</kbd> 场景</span>
@@ -171,6 +179,7 @@
           <div><span class="key">L</span><span>点亮 / 熄灭油灯</span></div>
           <div><span class="key">H</span><span>隐藏界面，只剩雨声</span></div>
           <div><span class="key">P</span><span>打开 / 收起听雨调音与助眠定时</span></div>
+          <div><span class="key">T</span><span>平滑延时切换 雨夜 / 黄昏 / 白昼</span></div>
           <div><span class="key">N</span><span>切换护眼暗屏（适合夜间助眠）</span></div>
           <div><span class="key">M</span><span>静音 / 恢复声音</span></div>
           <div><span class="key">F</span><span>打开 / 收起手电筒</span></div>

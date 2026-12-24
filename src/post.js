@@ -189,6 +189,8 @@ const finalShader = {
     uSleepDim: { value: 1.0 },
     uTint: { value: new THREE.Color(0.94, 1.0, 1.06) },
     uLift: { value: new THREE.Vector3(0.003, 0.008, 0.012) },
+    uShadowTint: { value: new THREE.Vector3(...GRADE.shadowCoolColor) },
+    uHighlightTint: { value: new THREE.Vector3(...GRADE.highlightWarmColor) },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -218,6 +220,8 @@ const finalShader = {
     uniform float uSleepDim;
     uniform vec3 uTint;
     uniform vec3 uLift;
+    uniform vec3 uShadowTint;
+    uniform vec3 uHighlightTint;
 
     const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
 
@@ -404,9 +408,9 @@ const finalShader = {
       col *= 1.0 + MIDLIFT * midW;
 
       float coolW = 1.0 - smoothstep(SHADOW_COOL_START, SHADOW_COOL_END, Lc);
-      col *= mix(vec3(1.0), SHADOW_COOL_COLOR, coolW * SHADOW_COOL);
+      col *= mix(vec3(1.0), uShadowTint, coolW * SHADOW_COOL);
       float warmW = smoothstep(HIGHLIGHT_WARM_START, HIGHLIGHT_WARM_END, Lc);
-      col *= mix(vec3(1.0), HIGHLIGHT_WARM_COLOR, warmW * HIGHLIGHT_WARM);
+      col *= mix(vec3(1.0), uHighlightTint, warmW * HIGHLIGHT_WARM);
 
       // Saturation with a vibrance bias: muted night colours (sky, wet wood,
       // distant sea) get a little richer while the already-saturated lantern
@@ -558,6 +562,10 @@ export class PostFX {
     u.uTint.value.setRGB(tint[0], tint[1], tint[2]);
     const lift = Array.isArray(c.lift) && c.lift.length >= 3 ? c.lift : DEFAULT_CONFIG.lift;
     u.uLift.value.set(lift[0], lift[1], lift[2]);
+    const st = Array.isArray(c.shadowTint) && c.shadowTint.length >= 3 ? c.shadowTint : GRADE.shadowCoolColor;
+    u.uShadowTint.value.set(st[0], st[1], st[2]);
+    const ht = Array.isArray(c.highlightTint) && c.highlightTint.length >= 3 ? c.highlightTint : GRADE.highlightWarmColor;
+    u.uHighlightTint.value.set(ht[0], ht[1], ht[2]);
 
     // Scene configs were authored against the old, very wide bloom composite.
     // Remap them into "only true highlights glow" territory; keep the relative

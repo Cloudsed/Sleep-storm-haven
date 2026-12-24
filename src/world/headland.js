@@ -1158,6 +1158,7 @@ function buildModernLighthouse(materials, textures, localMats, parent, { externa
   }
   const plinthSegs = 36;
   const rRail = lh.plinthRadius - 0.28;
+  const isInsideAnnexXZ = (px, pz) => px < -4.75 && px > -9.25 && pz > -1.35 && pz < 4.95;
   for (let i = 0; i < plinthSegs; i++) {
     const a0 = (i / plinthSegs) * Math.PI * 2;
     const a1 = ((i + 1) / plinthSegs) * Math.PI * 2;
@@ -1169,17 +1170,24 @@ function buildModernLighthouse(materials, textures, localMats, parent, { externa
     if (Math.abs(diffN) < 0.22) continue;
     const p0 = new THREE.Vector3(Math.cos(a0) * rRail, plinthH + 1.06, Math.sin(a0) * rRail);
     const p1 = new THREE.Vector3(Math.cos(a1) * rRail, plinthH + 1.06, Math.sin(a1) * rRail);
+    const pmX = (p0.x + p1.x) * 0.5;
+    const pmZ = (p0.z + p1.z) * 0.5;
+    // Terminate handrails cleanly against the concrete annex walls instead of piercing inside
+    if (isInsideAnnexXZ(pmX, pmZ) || (isInsideAnnexXZ(p0.x, p0.z) && isInsideAnnexXZ(p1.x, p1.z))) continue;
     bag.add('darkSteel', strut(p0, p1, 0.036, '#44505c', 6));
     bag.add('darkSteel', strut(p0.clone().setY(plinthH + 0.56), p1.clone().setY(plinthH + 0.56), 0.022, '#3c4752', 5));
-    if (i % 2 === 0) {
+    if (i % 2 === 0 && !isInsideAnnexXZ(p0.x, p0.z)) {
       bag.add('darkSteel', box(0.055, 1.08, 0.055, p0.x, plinthH + 0.54, p0.z, 0, 0, 0, '#313a43', 0.02));
     }
   }
 
   // B) Modern Attached Equipment & Control-Room Annex Wing (cleanly OUTSIDE towerInnerR = 3.92 m -> ZERO stairwell clipping!)
-  //    Centered at x = -6.95, width = 4.2 -> east face at x = -4.85 m (0.93 m outside the hollow interior stairwell!)
-  const annex = new THREE.Mesh(new THREE.BoxGeometry(4.2, 4.1, 6.0), localMats.concrete);
-  annex.position.set(-6.95, plinthH + 2.05, 1.8);
+  //    Deep grounded foundation (-3.5 m below baseY) so the west overhang embeds solidly into cliff rock with ZERO gap or under-clip trap!
+  const annexFoundationDepth = 3.5;
+  const annexTotalH = plinthH + 4.1 + annexFoundationDepth;
+  const annex = new THREE.Mesh(new THREE.BoxGeometry(4.2, annexTotalH, 6.0), localMats.concrete);
+  annex.position.set(-6.95, plinthH + 4.1 - annexTotalH * 0.5, 1.8);
+  annex.receiveShadow = true;
   group.add(annex);
   // Dark steel roof parapet fascia + warm frosted architectural control-room strip window
   bag.add('darkSteel', box(4.42, 0.28, 6.22, -6.95, plinthH + 4.18, 1.8, 0, 0, 0, '#2a333c', 0.02));
@@ -2669,6 +2677,7 @@ function finalizeHeadlandInstance(group, { terrainInfo, bridgeInfo, floraInfo, l
     group,
     update,
     sampleBridge,
+    sampleForestCanopy: floraInfo?.sampleForestCanopy || (() => ({ density: 0, overhead: 0, nearbyCount: 0 })),
     setBeaconEnabled,
     toggleBeacon,
     get beaconEnabled() {

@@ -835,24 +835,23 @@ export function createMaterials() {
       emissive: '#ffbd7a',
       emissiveIntensity: 0.35,
     }),
-    // Coastal sandy beach under the stilt cabin: dry matte warm sand where
-    // sheltered by the overhead deck, darkening to glossy wet tidal sand near
-    // the shoreline (driven smoothly via vertex colors + shader wetness).
+    // UE5-grade coastal wet/dry beach sand (shared by main cabin cove & refuge raft cove):
+    // World-space multi-scale analytical normal (ripples + grit + quartz grains),
+    // Lagarde physical porosity darkening & roughness separation (matte dry 0.94 vs
+    // film-wet swash 0.24), subtle mineral microfacet glints & organic shoreline foam!
     sand: new THREE.MeshStandardMaterial({
-      map: tiled(t.sandMap, 9, 9),
-      bumpMap: tiled(t.sandBump, 9, 9),
-      bumpScale: 0.055,
-      roughnessMap: tiled(t.sandRough, 9, 9),
+      map: tiled(t.sandMap, 12, 12),
+      bumpMap: tiled(t.sandBump, 12, 12),
+      bumpScale: 0.085,
+      roughnessMap: tiled(t.sandRough, 12, 12),
       color: '#ffffff',
       vertexColors: true,
-      roughness: 0.92,
-      metalness: 0.02,
-      envMapIntensity: 0.55,
+      roughness: 1.0,
+      metalness: 0.0,
+      envMapIntensity: 0.42,
     }),
   };
 
-  // Dry sand under the cabin stays soft matte; outside the deck eaves & near
-  // the shoreline waves, roughness drops smoothly for natural wet tidal sheen.
   materials.sand.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vSandWorldPos;')
@@ -861,18 +860,156 @@ export function createMaterials() {
         '#include <begin_vertex>\nvSandWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;'
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vSandWorldPos;')
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vSandWorldPos;
+
+        float _sHash(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 34.23);
+          return fract(p.x * p.y);
+        }
+        float _sNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(_sHash(i), _sHash(i + vec2(1.0, 0.0)), u.x),
+            mix(_sHash(i + vec2(0.0, 1.0)), _sHash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+        float _sFbm(vec2 p) {
+          float v = 0.5 * _sNoise(p);
+          p = mat2(0.8, 0.6, -0.6, 0.8) * p * 2.03 + 7.1;
+          v += 0.25 * _sNoise(p);
+          p = mat2(0.8, 0.6, -0.6, 0.8) * p * 2.03 + 7.1;
+          v += 0.125 * _sNoise(p);
+          return v / 0.875;
+        }
+        // Multi-scale coastal sand heightfield: anisotropic wave/wind ripples + pebble grit + quartz grains
+        float _sandHeight(vec2 xz, float wetFade) {
+          float warp = (_sNoise(xz * 0.65 + 4.2) - 0.5) * 2.4 + (_sNoise(xz * 1.9 - 1.7) - 0.5) * 0.65;
+          // Asymmetric coastal sand ripples (steeper lee face, softer windward face — UE5/Journey style)
+          float ph = xz.y * 14.5 + xz.x * 4.2 + warp;
+          float s = sin(ph);
+          float ripple = (s + 0.28 * sin(2.0 * ph - 0.6)) * 0.5 + 0.5;
+          // Secondary crossed tidal rill ripples
+          float ph2 = xz.x * 11.0 - xz.y * 5.8 + warp * 0.7;
+          float ripple2 = sin(ph2) * 0.5 + 0.5;
+          float rCombined = mix(ripple, ripple2, 0.26) * mix(1.0, 0.28, wetFade);
+          // Coarse beach grit & tiny buried pebbles (~4–8 cm)
+          float grit = _sNoise(xz * 16.0 + 3.3) * 0.55 + _sNoise(xz * 34.0 - 9.1) * 0.45;
+          // Ultra-fine individual quartz/shell sand grains (~1–2 cm)
+          float micro = _sNoise(xz * 92.0 + 17.5);
+          return rCombined * 0.026 + (grit - 0.5) * 0.015 + (micro - 0.5) * 0.0075;
+        }
+        void _computeSandWetness(vec3 wp, out float dryShelter, out float shoreWet, out float swashWet, out float wetAmt) {
+          float j = (_sFbm(wp.xz * 0.72 + 5.4) - 0.5) * 0.62;
+          // Zone 1: Main stilt cabin dry under-deck shelter
+          float cDryX = smoothstep(-5.35, -4.45, wp.x + j * 0.35) * (1.0 - smoothstep(4.45, 5.35, wp.x - j * 0.35));
+          float cDryZ = smoothstep(-5.15, -4.15, wp.z) * (1.0 - smoothstep(4.35, 5.25, wp.z + j * 0.55));
+          float cabinDry = cDryX * cDryZ * smoothstep(1.08, 1.44, wp.y);
+
+          // Zone 2: Refuge banana-leaf overhang & spacious fine-sand cove dry upper beach
+          float rDryX = smoothstep(15.2, 16.4, wp.x + j * 0.4) * (1.0 - smoothstep(21.4, 22.8, wp.x));
+          float rDryZ = smoothstep(5.4, 6.8, wp.z) * (1.0 - smoothstep(13.2, 14.8, wp.z + j * 0.5));
+          float refugeDry = rDryX * rDryZ * smoothstep(0.76, 1.12, wp.y);
+
+          dryShelter = clamp(max(cabinDry, refugeDry), 0.0, 1.0);
+          float hWave = wp.y + (_sFbm(wp.xz * 0.55 - 2.1) - 0.5) * 0.24;
+          shoreWet = 1.0 - smoothstep(0.18, 1.08, hWave);
+          swashWet = 1.0 - smoothstep(0.02, 0.58, hWave);
+          // Rain-exposed upper sand is damp (0.58), NOT glossy wet mirror (1.0)!
+          float rainDamp = (1.0 - dryShelter) * 0.58;
+          wetAmt = clamp(max(rainDamp, shoreWet), 0.0, 1.0);
+        }`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float _sDryShelter, _sShoreWet, _sSwashWet, _sWetAmt;
+        _computeSandWetness(vSandWorldPos, _sDryShelter, _sShoreWet, _sSwashWet, _sWetAmt);
+        // Multi-mineral world-space sand grain albedo (quartz tan + crushed pale shell + dark volcanic specks)
+        float _gMacro = _sFbm(vSandWorldPos.xz * 0.85 + 2.7);
+        float _gPeb = _sNoise(vSandWorldPos.xz * 19.0 + 11.2);
+        float _gFine = _sNoise(vSandWorldPos.xz * 84.0 - 4.8);
+        float _gShell = step(0.935, _sHash(floor(vSandWorldPos.xz * 42.0)));
+        float _gBasalt = step(0.90, _sHash(floor(vSandWorldPos.xz * 36.0 + 19.3)));
+        vec3 _sandTone = vec3(0.84, 0.77, 0.64) * (0.86 + 0.28 * _gMacro);
+        _sandTone *= (0.91 + 0.18 * _gFine);
+        _sandTone = mix(_sandTone, vec3(0.92, 0.89, 0.82), _gShell * 0.42);
+        _sandTone = mix(_sandTone, vec3(0.16, 0.17, 0.18), _gBasalt * (0.28 + 0.35 * _sShoreWet));
+        // Subtle darker gravel band along the mid-tide wrack line
+        float _wrack = smoothstep(0.32, 0.58, vSandWorldPos.y) * (1.0 - smoothstep(0.75, 1.05, vSandWorldPos.y));
+        _sandTone *= mix(1.0, 0.78 + 0.24 * _gPeb, _wrack * 0.55);
+        // Blend with authored vertex color so both coves preserve warm dry vs deep wet harmony
+        vec3 _dryAlb = mix(diffuseColor.rgb, diffuseColor.rgb * _sandTone * 1.28, 0.72);
+        // Sebastien Lagarde physical porosity darkening (rich wet coastal umber-gold, never crushed black)
+        vec3 _dampAlb = pow(max(_dryAlb, vec3(0.001)), vec3(1.24)) * 0.76;
+        vec3 _wetAlb = pow(max(_dryAlb, vec3(0.001)), vec3(1.42)) * 0.58;
+        diffuseColor.rgb = mix(_dryAlb, _dampAlb, smoothstep(0.0, 0.62, _sWetAmt));
+        diffuseColor.rgb = mix(diffuseColor.rgb, _wetAlb, _sSwashWet * 0.78);
+        // Delicate receding lacy sea-foam rim right at the waterline (kills sharp dark shoreline cut!)
+        float _foamBand = (1.0 - smoothstep(-0.04, 0.28, vSandWorldPos.y + (_gMacro - 0.5) * 0.16)) * smoothstep(-0.28, -0.02, vSandWorldPos.y);
+        float _foamLace = smoothstep(0.32, 0.70, _sFbm(vSandWorldPos.xz * 3.8 + 8.1));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.76, 0.82, 0.84), _foamBand * _foamLace * 0.54);`
+      )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        float inDryX = smoothstep(-5.35, -4.65, vSandWorldPos.x) * (1.0 - smoothstep(4.65, 5.35, vSandWorldPos.x));
-        float inDryZ = smoothstep(-5.15, -4.25, vSandWorldPos.z) * (1.0 - smoothstep(4.55, 5.45, vSandWorldPos.z));
-        float dryShelter = inDryX * inDryZ * smoothstep(1.15, 1.48, vSandWorldPos.y);
-        float shoreWet = 1.0 - smoothstep(0.35, 1.42, vSandWorldPos.y);
-        float wetAmt = clamp(max(1.0 - dryShelter, shoreWet), 0.0, 1.0);
-        roughnessFactor = mix(0.94, 0.24, wetAmt);`
+        // Dry sand stays ultra-matte powdery (0.91..0.98 — ZERO plastic ball sheen!),
+        // rain-damp sand stays granular (0.58..0.76), only the wet waterline swash gets thin water sheen (0.22..0.38)!
+        float _rGrain = _sNoise(vSandWorldPos.xz * 48.0 + 3.7);
+        float _rPuddle = smoothstep(0.54, 0.78, _sFbm(vSandWorldPos.xz * 1.45 - 6.2));
+        float _dryR = clamp(0.92 + (_rGrain - 0.5) * 0.10, 0.87, 0.99);
+        float _dampR = clamp(0.66 + (_rGrain - 0.5) * 0.16 - _rPuddle * 0.18, 0.44, 0.84);
+        float _swashR = clamp(0.24 + _rGrain * 0.16 - _rPuddle * 0.08, 0.16, 0.44);
+        float _rOut = mix(_dryR, _dampR, smoothstep(0.0, 0.60, _sWetAmt));
+        roughnessFactor = mix(_rOut, _swashR, _sSwashWet);`
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        {
+          // World-space finite-difference analytical normal perturbation (ripples + grit + quartz grains)
+          float _distFade = 1.0 - smoothstep(22.0, 58.0, length(cameraPosition - vSandWorldPos));
+          if (_distFade > 0.02) {
+            float _eps = 0.018;
+            float _hC = _sandHeight(vSandWorldPos.xz, _sSwashWet);
+            float _hX = _sandHeight(vSandWorldPos.xz + vec2(_eps, 0.0), _sSwashWet);
+            float _hZ = _sandHeight(vSandWorldPos.xz + vec2(0.0, _eps), _sSwashWet);
+            float _strength = mix(1.05, 0.52, _sSwashWet) * _distFade;
+            float _dhdx = ((_hX - _hC) / _eps) * _strength;
+            float _dhdz = ((_hZ - _hC) / _eps) * _strength;
+            vec3 _worldSlope = vec3(-_dhdx, 0.0, -_dhdz);
+            vec3 _viewPerturb = (viewMatrix * vec4(_worldSlope, 0.0)).xyz;
+            normal = normalize(normal + _viewPerturb);
+          }
+        }`
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `{
+          // Subtle stochastic quartz / wet-mica microfacet sparkle (UE5 coastal sand glint)
+          float _spDist = 1.0 - smoothstep(8.0, 26.0, length(cameraPosition - vSandWorldPos));
+          if (_spDist > 0.01) {
+            vec2 _cell = floor(vSandWorldPos.xz * 76.0);
+            float _rnd1 = _sHash(_cell + 3.17);
+            float _rnd2 = _sHash(_cell + 47.91);
+            vec3 _grainN = normalize(vec3((_rnd1 - 0.5) * 0.9, 1.0, (_rnd2 - 0.5) * 0.9));
+            vec3 _vDir = normalize(cameraPosition - vSandWorldPos);
+            float _glintAlign = pow(max(dot(_grainN, _vDir), 0.0), 18.0);
+            float _spark = step(0.955, _sHash(_cell + floor(_vDir.xz * 9.0))) * _glintAlign;
+            float _litMask = smoothstep(0.015, 0.14, dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114)));
+            gl_FragColor.rgb += vec3(0.95, 0.88, 0.78) * _spark * _litMask * _spDist * (0.22 + 0.34 * _sWetAmt);
+          }
+        }
+        #include <dithering_fragment>`
       );
   };
+  materials.sand.customProgramCacheKey = () => 'ue5-coastal-sand-v2';
 
   // The canopy is the only user of materials.fabric, so it is safe to rebuild
   // its UVs from the local geometry (see applyCanopyMapping).

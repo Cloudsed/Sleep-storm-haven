@@ -4,6 +4,7 @@
 import './style.css';
 import * as THREE from 'three';
 import { SCENES, SCENE_ORDER, getScene } from './scenes.js';
+import { TimeOfDayController, TOD_MODES } from './time-of-day.js';
 import { World } from './world/world.js';
 import { StormSky } from './world/sky.js';
 import { StormOcean } from './world/ocean.js';
@@ -38,6 +39,7 @@ import { preloadTextures } from './util/textures.js';
 
 const params = new URLSearchParams(location.search);
 const initialId = SCENES[params.get('scene')] ? params.get('scene') : 'arrival';
+const initialTod = TOD_MODES[params.get('tod')] ? params.get('tod') : null;
 const autostart = params.has('autostart');
 const forcedPixelRatio = Number.parseFloat(params.get('pr') || '');
 const hideUiForCapture = params.get('ui') === '0';
@@ -87,6 +89,9 @@ let headlandAudioKey = '';
 let canopyAudioAmt = -1;
 let overheadAudioKey = '';
 let dimMode = false;
+let timeOfDay = new TimeOfDayController();
+let userChosenTod = initialTod;
+let lastTodAnimating = false;
 let sleepTimerEnd = 0;
 let sleepTimerTotal = 0;
 let sleepTimerDone = false;
@@ -416,16 +421,23 @@ function frame(now) {
     const tentFireProx = onHeadlandZone && Math.abs(player.groundY - HEADLAND.tent.floorY) < 3.0
       ? clamp(1 - (distTentFire - 1.8) / 8.5, 0, 1)
       : 0;
+    const canopy = onHeadlandZone && world.headland?.sampleForestCanopy
+      ? world.headland.sampleForestCanopy(player.position.x, player.position.z, player.groundY)
+      : { density: 0, overhead: 0, nearbyCount: 0 };
+    const forestAtten = inLighthouseGallery ? 0.24 : inLighthouseInterior ? 0.10 : inHeadlandTent ? 0.56 : 1.0;
+    const forestOvAtten = inLighthouseInterior ? 0.0 : inHeadlandTent ? 0.30 : 1.0;
+    const forestDensity = clamp(canopy.density * forestAtten, 0, 1.5);
+    const forestOverhead = clamp(canopy.overhead * forestOvAtten, 0, 1.0);
     const hlProfile = !onHeadlandZone
-      ? { amt: 0, tent: 0, lh: 0, fire: 0, gale: 0 }
+      ? { amt: 0, tent: 0, lh: 0, fire: 0, gale: 0, forest: 0, forestOverhead: 0 }
       : inHeadlandTent
-        ? { amt: 1, tent: 1, lh: 0, fire: 1.12, gale: 0.52 }
+        ? { amt: 1, tent: 1, lh: 0, fire: 1.12, gale: 0.52, forest: forestDensity, forestOverhead }
         : inLighthouseGallery
-          ? { amt: 1, tent: 0, lh: 1, fire: 0, gale: 0.92 }
+          ? { amt: 1, tent: 0, lh: 1, fire: 0, gale: 0.92, forest: forestDensity, forestOverhead }
           : inLighthouseInterior
-            ? { amt: 1, tent: 0, lh: 0.85, fire: 0, gale: 0.45 }
-            : { amt: 1, tent: 0, lh: 0, fire: tentFireProx * 0.85, gale: 1.15 };
-    const nextHlKey = `${hlProfile.amt}:${hlProfile.tent}:${hlProfile.lh}:${hlProfile.fire.toFixed(1)}:${hlProfile.gale.toFixed(1)}`;
+            ? { amt: 1, tent: 0, lh: 0.85, fire: 0, gale: 0.45, forest: forestDensity, forestOverhead }
+            : { amt: 1, tent: 0, lh: 0, fire: tentFireProx * 0.85, gale: 1.15, forest: forestDensity, forestOverhead };
+    const nextHlKey = `${hlProfile.amt}:${hlProfile.tent}:${hlProfile.lh}:${hlProfile.fire.toFixed(1)}:${hlProfile.gale.toFixed(1)}:${(Math.round(hlProfile.forest * 20) / 20).toFixed(2)}:${(Math.round(hlProfile.forestOverhead * 10) / 10).toFixed(1)}`;
     if (nextHlKey !== headlandAudioKey) {
       headlandAudioKey = nextHlKey;
       audio.setHeadland?.(hlProfile.amt, {
@@ -433,6 +445,8 @@ function frame(now) {
         lighthouse: hlProfile.lh,
         fire: hlProfile.fire,
         gale: hlProfile.gale,
+        forest: hlProfile.forest,
+        forestOverhead: hlProfile.forestOverhead,
       });
     }
     const insideTarget = inHutForAudio ? 1 : inCaveForAudio ? 0.62 : inLighthouseInterior ? (inLighthouseGallery ? 0.42 : 0.72) : 0;
@@ -639,6 +653,21 @@ function frame(now) {
   } else if (world?.lampAnchors?.porch) {
     rain.setLampPosition(world.lampAnchors.porch);
     rain.setSecondaryLampPosition?.(world.lampAnchors.eave);
+  }
+  const todState = timeOfDay.update(dt, {
+    scene,
+    renderer,
+    sky,
+    ocean,
+    rain,
+    world,
+    post,
+    lightning,
+    activeScene,
+  });
+  if (todState.animating || lastTodAnimating) {
+    lastTodAnimating = todState.animating;
+    ui?.setTimeOfDay?.(timeOfDay.mode, todState);
   }
   sky.update(dt, elapsed, camera, flash);
   ocean.update(dt, camera, flash, rainAmount);
@@ -864,6 +893,13 @@ function applyScene(def, { silent = true } = {}) {
   world.porch.puddleUniforms.uLampPos.value.copy(world.lampAnchors.porch);
   world.hut.windows.uniforms.uRain.value = def.windows.rain;
   world.hut.windows.uniforms.uDay.value = def.windows.day;
+
+  // Apply active Time-of-Day atmosphere (Chapter V defaults to daylight storm;
+  // other chapters preserve the user's chosen night / dusk / day mood seamlessly!)
+  const targetTod = def.id === 'dawn' ? 'day' : (userChosenTod || 'night');
+  timeOfDay.setMode(targetTod, { instant: true });
+  timeOfDay.update(0, { scene, renderer, sky, ocean, rain, world, post, lightning, activeScene: def });
+  ui?.setTimeOfDay?.(timeOfDay.mode, { animating: false, progress: 1, clockText: timeOfDay.clockText });
 
   // Pose.
   applyPlayerPose(def);
@@ -1710,15 +1746,6 @@ function start() {
     ui.showTitle(activeScene, 5200);
     scheduleSceneEvents(activeScene, sceneToken);
   }
-  // AAA Invisible Background Micro-Streaming: 3.5 s after entering the lower islands,
-  // quietly trickle-build & pre-compile the 100 m Cliff Lighthouse Headland in tiny
-  // <=12ms idle slices so walking onto the sky ladder or jumping to Chapter XI feels
-  // completely instantaneous and silky smooth!
-  setTimeout(() => {
-    if (started && world && !world.headlandLoaded && !world.headlandLoading) {
-      world.ensureHeadlandLoaded({ camera, pace: 'idle' }).catch(() => {});
-    }
-  }, 3500);
 }
 
 function setHelpOpen(open) {
@@ -1783,6 +1810,33 @@ function toggleDimMode() {
   ui?.toast(dimMode ? '护眼暗屏已开启 · 适合闭眼听雨' : '画面亮度已恢复', 1900);
 }
 
+function setTimeOfDay(mode, { instant = false, silent = false, duration = null } = {}) {
+  const def = TOD_MODES[mode];
+  if (!def) return false;
+  userChosenTod = mode;
+  const changed = timeOfDay.setMode(mode, { instant, duration });
+  if (instant) {
+    timeOfDay.update(0, { scene, renderer, sky, ocean, rain, world, post, lightning, activeScene });
+  }
+  ui?.setTimeOfDay?.(timeOfDay.mode, {
+    animating: !instant && timeOfDay.animating,
+    progress: instant ? 1 : 0.02,
+    clockText: timeOfDay.clockText,
+  });
+  if (!silent && changed) {
+    ui?.toast(def.toast, 2400);
+  }
+  return changed;
+}
+
+function cycleTimeOfDay() {
+  if (!started) return;
+  const next = timeOfDay.cycle({ instant: false });
+  userChosenTod = next.id;
+  ui?.setTimeOfDay?.(next.id, { animating: timeOfDay.animating, progress: 0.02, clockText: timeOfDay.clockText });
+  ui?.toast(next.toast, 2400);
+}
+
 function bindGlobalInput() {
   addEventListener('keydown', (e) => {
     if (!started) return;
@@ -1821,6 +1875,10 @@ function bindGlobalInput() {
     }
     if (k === 'n') {
       toggleDimMode();
+      return;
+    }
+    if (k === 't') {
+      cycleTimeOfDay();
       return;
     }
     if (k === 'e') {
@@ -1974,6 +2032,7 @@ async function boot() {
       onMixerChange: applyMixerChange,
       onSleepTimer: setSleepTimer,
       onToggleDim: toggleDimMode,
+      onTimeOfDay: (mode) => setTimeOfDay(mode),
     });
     ui.syncMixerValues(audio.getMixer());
 
@@ -2084,23 +2143,23 @@ async function boot() {
       });
     }
 
-    world = new World(scene, renderer, { deferred: !autostart, includeHeadland: initialId === 'headland' });
+    world = new World(scene, renderer, { deferred: !autostart, includeHeadland: true });
     if (!autostart) {
       await world.buildAsync({
-        includeHeadland: initialId === 'headland',
+        includeHeadland: true,
         yieldStep: yieldPaint,
         onProgress: (p, label) => {
-          ui.setProgress(0.34 + p * 0.30, label || '正在构筑孤屿与木屋');
+          ui.setProgress(0.34 + p * 0.34, label || '正在构筑全岛与悬崖灯塔');
         },
       });
     }
 
-    ui.setProgress(0.66, '正在铺开夜空与海面');
+    ui.setProgress(0.69, '正在铺开夜空与海面');
     await yieldPaint();
     sky = new StormSky(scene);
     ocean = new StormOcean(scene);
 
-    ui.setProgress(0.71, '正在落下暴雨与海雾');
+    ui.setProgress(0.73, '正在落下暴雨与海雾');
     await yieldPaint();
     rain = new StormRain(scene);
     spray = new SeaSpray(scene);
@@ -2245,6 +2304,26 @@ async function boot() {
       get scene() {
         return activeScene.id;
       },
+      setTimeOfDay: (mode, opts = {}) => setTimeOfDay(mode, opts),
+      getTimeOfDay: () => ({
+        mode: timeOfDay.mode,
+        hour: +timeOfDay.currentHour.toFixed(3),
+        clockText: timeOfDay.clockText,
+        animating: timeOfDay.animating,
+        timelapseSkyMul: +timeOfDay.timelapseSkyMul.toFixed(3),
+        sunDir: [
+          +sky.uniforms.uGlowDir.value.x.toFixed(3),
+          +sky.uniforms.uGlowDir.value.y.toFixed(3),
+          +sky.uniforms.uGlowDir.value.z.toFixed(3),
+        ],
+        moonDir: sky.uniforms.uMoonDir
+          ? [
+              +sky.uniforms.uMoonDir.value.x.toFixed(3),
+              +sky.uniforms.uMoonDir.value.y.toFixed(3),
+              +sky.uniforms.uMoonDir.value.z.toFixed(3),
+            ]
+          : null,
+      }),
       setScene: (id) => {
         if (started) changeScene(id);
         else applyScene(getScene(id), { silent: true });
@@ -2350,9 +2429,36 @@ async function boot() {
           },
         });
       }
-      ui.setProgress(0.97, '正在点亮雨夜第一帧');
+      ui.setProgress(0.95, '正在预渲染全岛视角与显存纹理');
       await yieldPaint();
+      // Multi-vantage hidden GPU warm-up pass: renders lower islands, refuge/raft cove,
+      // cliff lighthouse, and mountain forest once during boot so every texture, VBO,
+      // shadow map & InstancedMesh is uploaded to VRAM BEFORE gameplay starts (0 stutters!).
       try {
+        const savedPos = camera.position.clone();
+        const savedQuat = camera.quaternion.clone();
+        const savedFov = camera.fov;
+        const warmVantages = [
+          [[-3.0, 9.1, 2.2], [1.2, 8.8, 5.0]],
+          [[14.5, 9.5, 4.5], [19.0, 8.5, 4.5]],
+          [[-141.0, 93.0, 6.0], [-153.0, 102.0, 14.0]],
+          [[-166.0, 98.0, 22.0], [-215.0, 118.0, -8.0]],
+        ];
+        for (let vi = 0; vi < warmVantages.length; vi++) {
+          const [vp, vl] = warmVantages[vi];
+          camera.position.set(vp[0], vp[1], vp[2]);
+          camera.lookAt(vl[0], vl[1], vl[2]);
+          camera.updateMatrixWorld();
+          world.syncLightPool?.(camera);
+          post.render(0.016);
+          ui.setProgress(0.95 + ((vi + 1) / warmVantages.length) * 0.045, '正在预渲染全岛视角与显存纹理');
+          await yieldPaint();
+        }
+        camera.position.copy(savedPos);
+        camera.quaternion.copy(savedQuat);
+        camera.fov = savedFov;
+        camera.updateProjectionMatrix();
+        camera.updateMatrixWorld();
         world.syncLightPool?.(camera);
         post.render(0.016);
       } catch (_) {

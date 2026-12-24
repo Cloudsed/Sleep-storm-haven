@@ -89,7 +89,12 @@ export function beachHeightAt(x, z) {
     clamp01((-3.7 - x) / 1.05) *
     clamp01((4.45 - z) / 0.85) *
     clamp01((z + 0.6) / 0.8);
-  const zSlopeStart = 1.35 + 2.75 * stairPad;
+  // Organic natural bay curvature along the shoreline (breaks up ruler-straight waterline!)
+  const shoreCurve =
+    Math.sin(x * 0.34 + 0.7) * 0.58 +
+    Math.sin(x * 0.88 - 1.2) * 0.28 +
+    Math.cos(x * 1.65 + 0.4) * 0.12;
+  const zSlopeStart = 1.35 + 2.75 * stairPad + shoreCurve * (1 - 0.7 * stairPad);
   const dz = Math.max(0, z - zSlopeStart);
   const u = dz / 8.05;
   let y = 1.56 - 1.56 * ((Math.sqrt(u * u + 0.01) - 0.1) / 0.905);
@@ -269,26 +274,38 @@ export function refugeSandHeightAt(x, z) {
     const t = clamp01((v - e0) / (e1 - e0));
     return t * t * (3 - 2 * t);
   };
-  // Generous wide crescent dry fine-sand pad (x ~ 15.8..22.2, z ~ 7.0..15.2)
+  // Organic scalloped coastal cove beach contour (replaces smooth oval "egg" shape!)
+  // Flat walkable dry core (x ~ 16.0..21.2, z ~ 7.8..14.4), scalloped natural inlets & sand bars at edges.
   const cx = 18.95;
   const cz = 11.15;
   const nx = (x - cx) / 3.45;
   const nz = (z - cz) / 4.45;
-  const rEll = Math.hypot(nx, nz);
-  const dOut = Math.max(0, (rEll - 0.90) * 4.15);
-  const u = dOut / 2.65;
-  let y = 1.24 - 1.65 * ((Math.sqrt(u * u + 0.015) - 0.122) / 0.89);
+  const ang = Math.atan2(nz, nx);
+  const organicRim =
+    1.0 +
+    0.13 * Math.sin(ang * 3.0 + 0.85) +
+    0.09 * Math.cos(ang * 5.0 - 1.35) +
+    0.055 * Math.sin(ang * 7.0 + 2.2) +
+    0.04 * Math.sin(x * 0.65 - z * 0.55);
+  const rEll = Math.hypot(nx, nz) / organicRim;
+  const dOut = Math.max(0, (rEll - 0.86) * 4.15);
+  const u = dOut / 2.85;
+  let y = 1.24 - 1.68 * ((Math.sqrt(u * u + 0.018) - 0.134) / 0.89);
   if (u > 1) {
-    y -= (u - 1) * (u - 1) * 1.15;
+    y -= (u - 1) * (u - 1) * 1.12;
   }
+  // Natural subtle coastal sand undulations & shallow runoff rills (kept gentle inside walkable pad)
+  const rimBlend = smoothstep(0.42, 0.96, rEll);
+  y += (Math.sin(x * 1.15 + z * 0.78) * 0.055 + Math.cos(x * 2.1 - z * 1.6) * 0.028) * (0.25 + 0.75 * rimBlend);
   // Smooth shore shelf right behind the wide wooden boarding pier steps (x ~ 15.6..17.0, z ~ 8.6..10.8)
   const pierPad =
     clamp01(1 - Math.abs(x - 16.35) / 1.45) *
     clamp01(1 - Math.abs(z - 9.65) / 1.45);
   y = Math.max(y, 1.18 * pierPad - 0.25 * (1 - pierPad));
   // Carve a deep natural boat mooring basin (y <= -1.85 m) under the entire boat & outer bay (x < 14.5)
-  // so water NEVER retreats completely beneath the boat!
-  const basinMask = 1 - smoothstep(13.25, 15.35, x);
+  // with organic shoreline meander so water NEVER retreats completely beneath the boat!
+  const basinJitter = Math.sin(z * 0.62 + 1.1) * 0.36 + Math.cos(z * 1.45 - 0.4) * 0.16;
+  const basinMask = 1 - smoothstep(13.25 + basinJitter, 15.35 + basinJitter, x);
   y = y * (1 - basinMask) + (-1.85) * basinMask;
   return y;
 }
@@ -985,6 +1002,58 @@ export const COLLIDERS = [
       tag: 'lighthouseStairGuardrail',
     };
   })(),
+  // Solid physical collider for the Lighthouse Control-Room Annex Wing at the base (prevents wall-clipping & corner trapping!)
+  {
+    minX: HEADLAND.lighthouse.x - 9.22,
+    maxX: HEADLAND.lighthouse.x - 4.74,
+    minZ: HEADLAND.lighthouse.z - 1.34,
+    maxZ: HEADLAND.lighthouse.z + 4.94,
+    minY: HEADLAND.lighthouse.baseY - 2.5,
+    maxY: HEADLAND.lighthouse.plinthY + 4.8,
+    tag: 'lighthouseAnnex',
+  },
+  // Solid plinth perimeter railing collider around the lighthouse base terrace (open cleanly at the wide North entry staircase!)
+  {
+    ring: true,
+    x: HEADLAND.lighthouse.x,
+    z: HEADLAND.lighthouse.z,
+    innerR: HEADLAND.lighthouse.plinthRadius - 0.48,
+    outerR: HEADLAND.lighthouse.plinthRadius + 0.35,
+    minY: HEADLAND.lighthouse.baseY - 1.2,
+    maxY: HEADLAND.lighthouse.plinthY + 1.35,
+    doorArcs: [
+      { angle: -Math.PI * 0.5, halfWidth: 0.26, minY: HEADLAND.lighthouse.baseY - 1.2, maxY: HEADLAND.lighthouse.plinthY + 2.4 },
+    ],
+    tag: 'lighthousePlinthRailing',
+  },
+  // Storm tent waterproof rear & side walls (open East storm vestibule remains 100% walkable!)
+  {
+    minX: HEADLAND.tent.minX - 0.16,
+    maxX: HEADLAND.tent.minX + 0.16,
+    minZ: HEADLAND.tent.minZ - 0.12,
+    maxZ: HEADLAND.tent.maxZ + 0.12,
+    minY: HEADLAND.tent.floorY - 0.5,
+    maxY: HEADLAND.tent.ridgeY + 0.2,
+    tag: 'tentBackWall',
+  },
+  {
+    minX: HEADLAND.tent.minX - 0.12,
+    maxX: HEADLAND.tent.x + 1.25,
+    minZ: HEADLAND.tent.minZ - 0.16,
+    maxZ: HEADLAND.tent.minZ + 0.16,
+    minY: HEADLAND.tent.floorY - 0.5,
+    maxY: HEADLAND.tent.eaveY + 0.4,
+    tag: 'tentSideWallN',
+  },
+  {
+    minX: HEADLAND.tent.minX - 0.12,
+    maxX: HEADLAND.tent.x + 1.25,
+    minZ: HEADLAND.tent.maxZ - 0.16,
+    maxZ: HEADLAND.tent.maxZ + 0.16,
+    minY: HEADLAND.tent.floorY - 0.5,
+    maxY: HEADLAND.tent.eaveY + 0.4,
+    tag: 'tentSideWallS',
+  },
   // Lighthouse camp firepit low hearth ring (jumpable!)
   {
     minX: HEADLAND.tent.firePos[0] - 0.52,
